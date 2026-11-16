@@ -140,7 +140,7 @@ window.CG.ui = (function () {
     const input = document.getElementById('new-member-name');
     const hoursRaw = parseFloat(document.getElementById('new-member-hours').value);
     const hours = isNaN(hoursRaw) || hoursRaw <= 0
-      ? 1
+      ? C.DEFAULT_WORKING_HOURS
       : Math.min(Math.max(Math.round(hoursRaw * 2) / 2, 0.5), 80);
     const name  = input.value.trim() || `Mitglied ${team.getMembers().length + 1}`;
     const id    = team.addMember(name, hours);
@@ -263,7 +263,7 @@ window.CG.ui = (function () {
     }
 
     el.innerHTML = members.map(m => {
-      const hours = m.workingHours || 1;
+      const hours = m.workingHours || C.DEFAULT_WORKING_HOURS;
       return `
         <div class="member-item ${m.id === active?.id ? 'active' : ''}"
              data-id="${m.id}">
@@ -646,12 +646,12 @@ window.CG.ui = (function () {
       return;
     }
 
-    const totalFTE   = members.reduce((sum, m) => sum + ((m.workingHours || 1) / 40), 0) || 1;
+    const totalFTE   = team.getTeamFTE() || 1;
     const maxCO2     = Math.max(...members.map(m => team.getMemberCO2(m.id)), 0.001);
 
     memberContainer.innerHTML = members.map(m => {
       const co2         = team.getMemberCO2(m.id);
-      const hours       = m.workingHours || 1;
+      const hours       = m.workingHours || C.DEFAULT_WORKING_HOURS;
       const fte         = hours / 40;
       const budgetShare = budget > 0 ? (fte / totalFTE) * 100 : 0;
       const budgetAlloc = budget > 0 ? team.getMemberBudgetAllocation(m.id, budget) : 0;

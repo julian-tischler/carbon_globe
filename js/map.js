@@ -43,7 +43,7 @@ window.CG.map = (function () {
 
     _map = new maplibregl.Map({
       container: containerId,
-      style: 'https://tiles.openfreemap.org/styles/bright',
+      style: 'https://tiles.openfreemap.org/styles/liberty',
       center: [15, 45],
       zoom: 2,
     });
@@ -121,7 +121,9 @@ window.CG.map = (function () {
     if (!_map) return;
     _styleReady = false;
     closePopup();
-    _map.setStyle(url);
+    // diff: false forces a full reload. The default diff path drops our route
+    // layers and images but never fires 'style.load', so they'd never come back.
+    _map.setStyle(url, { diff: false });
   }
 
   function flyTo(coords, zoom) {

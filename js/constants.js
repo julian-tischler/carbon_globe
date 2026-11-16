@@ -21,6 +21,9 @@ window.CG.constants = (function () {
     '#38bdf8','#e879f9',
   ];
 
+  /** Weekly working hours for a member when none are given (= 1 FTE). */
+  const DEFAULT_WORKING_HOURS = 40;
+
   /** ClimCalc 2022: flight g CO₂/km by distance bracket */
   function getFlightCO2Factor(distKm) {
     if (distKm <= 1000) return 283;   // Kurz-/Mittelstrecke
@@ -78,7 +81,7 @@ window.CG.constants = (function () {
   };
 
   // ── Grade thresholds ──────────────────────────────────────────────────────
-  // Applied to: (total route CO₂ kg × memberCount) / impactWeight
+  // Applied to: (route CO₂ kg per person × memberCount) / impact weight (10|20|30)
   // Lower score = better grade.
   const GRADE_THRESHOLDS = [
     { max:  20,  grade: 'A', color: '#4ade80' },
@@ -93,7 +96,7 @@ window.CG.constants = (function () {
    * Calculate route grade.
    * @param {number} co2Kg        – CO₂ for one person doing the route
    * @param {number} memberCount  – number of assigned members
-   * @param {number} impactWeight – numeric weight (1|2|3)
+   * @param {number} impactWeight – IMPACT_FACTORS[level].weight (10|20|30)
    * @returns {{ grade, color, score }}
    */
   function calcGrade(co2Kg, memberCount, impactWeight) {
@@ -105,7 +108,7 @@ window.CG.constants = (function () {
   }
 
   return {
-    CO2_FACTORS, MEMBER_COLORS, IMPACT_FACTORS, GRADE_THRESHOLDS,
+    CO2_FACTORS, MEMBER_COLORS, IMPACT_FACTORS, GRADE_THRESHOLDS, DEFAULT_WORKING_HOURS,
     getFlightCO2Factor, calcCO2, calcTravelTime,
     formatTime, formatCO2, calcGrade, uid, escHtml,
   };

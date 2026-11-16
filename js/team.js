@@ -27,14 +27,14 @@ window.CG.team = (function () {
 
   // ── Members ───────────────────────────────────────────────────────────────
 
-  function addMember(name, workingHours = 1) {
+  function addMember(name, workingHours = C.DEFAULT_WORKING_HOURS) {
     const id    = C.uid();
     const color = C.MEMBER_COLORS[_members.size % C.MEMBER_COLORS.length];
     _members.set(id, {
       id,
       name,
       color,
-      workingHours: Number(workingHours) > 0 ? Math.min(Number(workingHours), 80) : 1,
+      workingHours: Number(workingHours) > 0 ? Math.min(Number(workingHours), 80) : C.DEFAULT_WORKING_HOURS,
     });
     _changed();
     return id;
@@ -57,7 +57,7 @@ window.CG.team = (function () {
 
   function getMemberHours(id) {
     const member = _members.get(id);
-    return member ? member.workingHours : 1;
+    return member ? member.workingHours : C.DEFAULT_WORKING_HOURS;
   }
 
   function getMemberFTE(id) {
@@ -65,7 +65,7 @@ window.CG.team = (function () {
   }
 
   function getTeamFTE() {
-    return Array.from(_members.values()).reduce((sum, member) => sum + ((member.workingHours || 1) / 40), 0);
+    return Array.from(_members.values()).reduce((sum, member) => sum + ((member.workingHours || C.DEFAULT_WORKING_HOURS) / 40), 0);
   }
 
   function getMemberBudgetAllocation(memberId, budgetKg) {
@@ -231,7 +231,8 @@ window.CG.team = (function () {
   /** Grade for a route, factoring in assigned members and impact. */
   function getRouteGrade(route) {
     const { co2Kg } = getRouteStats(route);
-    return C.calcGrade(co2Kg, route.assignedMemberIds.length, route.impactFactor);
+    const impact    = C.IMPACT_FACTORS[route.impactFactor];
+    return C.calcGrade(co2Kg, route.assignedMemberIds.length, impact ? impact.weight : 1);
   }
 
   /** Total CO₂ attributed to a member: sum of co2Kg across all routes they're on. */
@@ -340,7 +341,7 @@ window.CG.team = (function () {
         id:           m.id,
         name:         String(m.name ?? ''),
         color:        COLOR_RE.test(m.color) ? m.color : C.MEMBER_COLORS[i % C.MEMBER_COLORS.length],
-        workingHours: hours > 0 ? Math.min(hours, 80) : 1,
+        workingHours: hours > 0 ? Math.min(hours, 80) : C.DEFAULT_WORKING_HOURS,
       };
     });
     const memberIds = new Set(members.map(m => m.id));

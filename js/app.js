@@ -46,15 +46,20 @@
     }
   }
 
+  /** Example plan shown on first visit: three members and one round-trip flight to India. */
   function seedDemo() {
-    const m1 = team.addMember('jan');
-    team.addMember('patrick');
-    team.addMember('michi');
+    const max   = team.addMember('Max Mustermann', 40);
+    const maria = team.addMember('Maria Musterfrau', 40);
+    const otto = team.addMember('Otto Normalverbraucher', 20);
+    team.setActiveMember(max);
 
-    team.setActiveMember(m1);
-
-    const r1 = team.addRoute('indien');
-    team.setActiveRoute(r1);
-    team.assignMember(r1, m1);
+    const route = team.addRoute('Konferenz Neu-Delhi');
+    team.addWaypoint(route, [48.2082, 16.3738], 'Wien');
+    team.addWaypoint(route, [77.1025, 28.5562], 'Neu-Delhi', 'plane');
+    team.setRouteRoundTrip(route, true);
+    team.setRouteImpact(route, 3);
+    team.assignMember(route, max);
+    team.assignMember(route, otto);
+    team.setActiveRoute(route);
   }
 })();
