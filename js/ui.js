@@ -14,6 +14,8 @@ window.CG.ui = (function () {
 
   let _toastTimeout    = null;
   let _currentMode     = 'plane'; // travel mode for the next waypoint (Manuell + map)
+  let _currentVehicles = 1;       // vehicles for the next car leg (Manuell + map)
+  let _manualStepper   = null;    // stepper in the Manuell section
   let _expandedRouteId = null;    // route whose settings card is open
 
   // ── Bootstrap ─────────────────────────────────────────────────────────────
@@ -67,6 +69,11 @@ window.CG.ui = (function () {
       btn.addEventListener('click', () => setCurrentMode(btn.dataset.mode));
     });
 
+    // Manual vehicle count — shown while a car mode is selected
+    const manualVehicles = document.getElementById('manual-vehicles');
+    manualVehicles.innerHTML = _vehicleField(_currentVehicles, C.isPerVehicle(_currentMode));
+    _manualStepper = _bindStepper(manualVehicles, n => { _currentVehicles = n; }, _handleSearch);
+
     // Route cards — one delegated handler for the re-rendered list
     const routeList = document.getElementById('route-list');
     routeList.addEventListener('click', _handleRouteListClick);
@@ -88,8 +95,9 @@ window.CG.ui = (function () {
       const val = parseFloat(document.getElementById('budget-input').value);
       if (isNaN(val) || val <= 0) return showToast('Bitte ein gültiges Budget eingeben.');
       team.setTeamBudget(val);
-      renderDashboard();
-      showToast(`Budget gesetzt: ${C.formatCO2(val)}`, 'success');
+      cgMap.refreshAllLayers(); // route grades (and colours) depend on the budget
+      renderAll();
+      showToast(`Jahresbudget gesetzt: ${C.formatCO2(val)}`, 'success');
     });
 
     // ── Settings ──────────────────────────────────────────────────────────
@@ -147,6 +155,7 @@ window.CG.ui = (function () {
     team.setActiveMember(id);
     input.value = '';
     document.getElementById('new-member-hours').value = '';
+    cgMap.refreshAllLayers(); // a new member shrinks everyone's budget share
     renderAll();
   }
 
@@ -158,17 +167,146 @@ window.CG.ui = (function () {
 
   // ── Map callbacks & popups ─────────────────────────────────────────────────
 
-  function _modeButtons(activeMode) {
+  /** Mode buttons; `withCost` adds a slot for the leg's CO₂ (filled by _fillLegCosts). */
+  function _modeButtons(activeMode, withCost = false) {
     return Object.entries(C.CO2_FACTORS).map(([mode, f]) => `
       <button class="mode-btn ${mode === activeMode ? 'active' : ''}" data-mode="${mode}" title="${f.label}">
-        <span class="mode-icon">${f.icon}</span>${f.short}
+        <span class="mode-icon">${f.icon}</span>${f.short}${withCost ? '<span class="mode-cost" data-cost></span>' : ''}
       </button>`).join('');
   }
 
-  function _addWaypoint(routeId, coords, name, mode) {
-    team.addWaypoint(routeId, coords, name, mode);
+  /**
+   * Compares the travel modes for one leg: writes each mode's CO₂ per person
+   * (incl. the way back on round trips) into its button, marks the cleanest
+   * mode with 🌱, dims modes above the baseline, and names the baseline.
+   */
+  function _fillLegCosts(el, distKm, vehicles, route) {
+    const travellers = route.assignedMemberIds.length;
+    const k          = route.roundTrip ? 2 : 1;
+    const baseline   = C.baselineMode(distKm);
+    const costs      = Object.fromEntries(Object.keys(C.CO2_FACTORS).map(mode =>
+      [mode, k * team.legCO2(distKm, mode, C.isPerVehicle(mode) ? vehicles : null, travellers).perPerson]));
+    const minKg      = Math.min(...Object.values(costs));
+
+    Object.entries(costs).forEach(([mode, kg]) => {
+      const btn       = el.querySelector(`.mode-btn[data-mode="${mode}"]`);
+      const avoidable = Math.max(0, kg - costs[baseline]);
+      btn.querySelector('[data-cost]').textContent = C.formatCO2Short(kg);
+      btn.classList.toggle('best', kg === minKg);
+      btn.classList.toggle('avoidable', avoidable > 0.05);
+      btn.title = `${C.CO2_FACTORS[mode].label}: ${C.formatCO2(kg)} pro Person` +
+        (avoidable > 0.05 ? ` · davon ${C.formatCO2(avoidable)} vermeidbar` : '');
+    });
+
+    const ref = C.CO2_FACTORS[baseline];
+    el.querySelector('[data-leg-info]').textContent =
+      `${Math.round(distKm).toLocaleString('de')} km${k === 2 ? ' · hin & zurück' : ''} · Vergleich: ${ref.icon} ${ref.label}` +
+      (baseline === 'plane' ? ` (über ${C.OVERLAND_MAX_KM.toLocaleString('de')} km)` : '');
+  }
+
+  function _addWaypoint(routeId, coords, name, mode, vehicles) {
+    team.addWaypoint(routeId, coords, name, mode, vehicles);
     cgMap.updateRouteLayers(team.getRoute(routeId));
     renderAll();
+  }
+
+  // ── Vehicle stepper (car legs) ─────────────────────────────────────────────
+  // A − [n] + control inside a collapsible row that slides open for car modes.
+  // Change it with the buttons, by typing, or with the mouse wheel over it.
+
+  const WHEEL_STEP = 60; // accumulated wheel delta per step; tames trackpads
+
+  function _vehicleWord(n) { return n === 1 ? 'Fahrzeug' : 'Fahrzeuge'; }
+
+  /** `extra` is markup placed under the stepper, inside the same reveal. */
+  function _vehicleField(value, open, extra = '') {
+    return `
+      <div class="reveal ${open ? 'open' : ''}" data-vehicle-reveal>
+        <div class="reveal-inner">
+          <div class="vehicle-field">
+            <span class="vehicle-label">
+              <span class="field-label">Fahrzeuge</span>
+              <span class="vehicle-hint">CO₂ pro Fahrzeug, geteilt durch alle Mitreisenden</span>
+            </span>
+            <div class="stepper" title="Anzahl der Fahrzeuge (Mausrad zum Ändern)">
+              <button type="button" class="stepper-btn" data-step="-1" aria-label="Ein Fahrzeug weniger">−</button>
+              <input type="number" class="stepper-input js-vehicles" min="1" max="${C.MAX_VEHICLES}" step="1"
+                     value="${value}" inputmode="numeric" aria-label="Anzahl Fahrzeuge" />
+              <button type="button" class="stepper-btn" data-step="1" aria-label="Ein Fahrzeug mehr">+</button>
+            </div>
+          </div>
+          ${extra}
+        </div>
+      </div>`;
+  }
+
+  /**
+   * Wires a stepper rendered by _vehicleField. `onChange(n)` runs for every
+   * new valid value; `onEnter` (optional) runs when Enter is pressed in the box.
+   */
+  function _bindStepper(root, onChange, onEnter) {
+    const stepper = root.querySelector('.stepper');
+    const input   = stepper.querySelector('.js-vehicles');
+    const buttons = stepper.querySelectorAll('[data-step]');
+    let wheelAcc  = 0;
+
+    const sync = n => {
+      buttons[0].disabled = n <= 1;
+      buttons[1].disabled = n >= C.MAX_VEHICLES;
+    };
+
+    const set = (value, dir = 0) => {
+      const n = C.clampVehicles(value);
+      if (n === +input.value && input.value !== '') return sync(n);
+      input.value = n;
+      sync(n);
+      if (dir) {
+        input.animate(
+          [{ transform: `translateY(${dir > 0 ? 45 : -45}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+          { duration: 170, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+      }
+      onChange(n);
+    };
+
+    buttons.forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      set(+input.value + +b.dataset.step, +b.dataset.step);
+    }));
+
+    stepper.addEventListener('wheel', e => {
+      e.preventDefault();
+      e.stopPropagation(); // don't zoom the map underneath a popup
+      wheelAcc += e.deltaY;
+      if (Math.abs(wheelAcc) < WHEEL_STEP && e.deltaMode === 0) return;
+      const dir = wheelAcc < 0 ? 1 : -1;
+      wheelAcc = 0;
+      set(+input.value + dir, dir);
+    }, { passive: false });
+
+    input.addEventListener('input', () => {
+      if (input.value === '') return;
+      const n = C.clampVehicles(input.value);
+      sync(n);
+      onChange(n);
+    });
+    input.addEventListener('change', () => set(input.value));
+    input.addEventListener('focus', () => input.select());
+    input.addEventListener('keydown', e => {
+      e.stopPropagation(); // keep map keyboard shortcuts out of the box
+      if (e.key === 'Enter') {
+        set(input.value);
+        onEnter?.();
+      }
+    });
+
+    sync(C.clampVehicles(input.value));
+    // show(n): display a value chosen elsewhere, without animating or reporting it
+    const show = n => { input.value = n; sync(n); };
+    return { set, show, input };
+  }
+
+  function _setReveal(root, open) {
+    root.querySelector('[data-vehicle-reveal]')?.classList.toggle('open', open);
   }
 
   /** Right-click: choose how to travel to the clicked spot (or set the start). */
@@ -178,20 +316,56 @@ window.CG.ui = (function () {
 
     const el = document.createElement('div');
     el.className = 'map-popup';
-    el.innerHTML = r.waypoints.length
-      ? `<div class="popup-title">Weiter nach hier mit</div>
-         <div class="mode-grid">${_modeButtons(_currentMode)}</div>`
-      : `<div class="popup-title">Neue Route „${C.escHtml(r.label)}“</div>
-         <button class="btn-primary btn-block" data-start>📍 Start hier setzen</button>`;
 
-    el.addEventListener('click', e => {
-      const btn = e.target.closest('button');
-      if (!btn) return;
-      const mode = btn.dataset.mode ?? _currentMode;
-      if (btn.dataset.mode) setCurrentMode(mode);
-      _addWaypoint(r.id, coords, '', mode);
+    if (!r.waypoints.length) {
+      el.innerHTML = `
+        <div class="popup-title">Neue Route „${C.escHtml(r.label)}“</div>
+        <button class="btn-primary btn-block" data-start>📍 Start hier setzen</button>`;
+      el.querySelector('[data-start]').addEventListener('click', () => {
+        _addWaypoint(r.id, coords, '', _currentMode, _currentVehicles);
+        cgMap.closePopup();
+      });
+      return cgMap.openPopup(coords, el);
+    }
+
+    // Car modes first open the vehicle row and wait for "Hinzufügen";
+    // every other mode adds the waypoint straight away.
+    let mode = _currentMode;
+    const addLabel = () => `${C.CO2_FACTORS[mode].icon} Mit ${_currentVehicles} ${_currentVehicles === 1 ? 'Fahrzeug' : 'Fahrzeugen'} hinzufügen`;
+
+    el.innerHTML = `
+      <div class="popup-title">Weiter nach hier mit</div>
+      <div class="mode-grid">${_modeButtons(mode, true)}</div>
+      <div class="leg-info" data-leg-info></div>
+      ${_vehicleField(_currentVehicles, C.isPerVehicle(mode),
+        `<button class="btn-primary btn-block vehicle-add" data-add>${addLabel()}</button>`)}`;
+
+    const distKm = turf.distance(r.waypoints.at(-1), coords);
+    _fillLegCosts(el, distKm, _currentVehicles, r);
+
+    const addBtn = el.querySelector('[data-add]');
+    const add = () => {
+      _addWaypoint(r.id, coords, '', mode, _currentVehicles);
       cgMap.closePopup();
-    });
+    };
+
+    _bindStepper(el, n => {
+      _currentVehicles = n;
+      addBtn.textContent = addLabel();
+      _fillLegCosts(el, distKm, n, r);
+      renderModeSwitcher();
+    }, add);
+
+    addBtn.addEventListener('click', add);
+
+    el.querySelectorAll('.mode-btn').forEach(btn => btn.addEventListener('click', () => {
+      mode = btn.dataset.mode;
+      setCurrentMode(mode);
+      if (!C.isPerVehicle(mode)) return add();
+      el.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+      addBtn.textContent = addLabel();
+      _setReveal(el, true);
+    }));
 
     cgMap.openPopup(coords, el);
   }
@@ -209,28 +383,45 @@ window.CG.ui = (function () {
     const coords = r.waypoints[idx];
     const name   = r.waypointNames[idx] || `${coords[1].toFixed(2)}, ${coords[0].toFixed(2)}`;
 
-    const el = document.createElement('div');
+    const mode = r.waypointModes[idx];
+    const el   = document.createElement('div');
     el.className = 'map-popup';
     el.innerHTML = `
       <div class="popup-title">${idx + 1}. ${C.escHtml(name)}</div>
       ${idx > 0
         ? `<div class="field-label">Anreise mit</div>
-           <div class="mode-grid">${_modeButtons(r.waypointModes[idx])}</div>`
+           <div class="mode-grid">${_modeButtons(mode, true)}</div>
+           <div class="leg-info" data-leg-info></div>
+           ${_vehicleField(r.waypointVehicles[idx], C.isPerVehicle(mode))}`
         : `<div class="popup-sub">Startpunkt</div>`}
       <button class="btn-danger btn-block" data-delete>Wegpunkt löschen</button>`;
 
-    el.addEventListener('click', e => {
-      const btn = e.target.closest('button');
-      if (!btn) return;
-      if (btn.dataset.delete !== undefined) {
-        team.removeWaypoint(routeId, idx);
-        cgMap.closePopup();
-      } else if (btn.dataset.mode) {
-        team.setWaypointMode(routeId, idx, btn.dataset.mode);
-        el.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b === btn));
-      }
+    const redraw = () => {
       cgMap.updateRouteLayers(team.getRoute(routeId));
       renderAll();
+    };
+
+    if (idx > 0) {
+      const distKm = turf.distance(r.waypoints[idx - 1], coords);
+      _fillLegCosts(el, distKm, r.waypointVehicles[idx], r);
+      _bindStepper(el, n => {
+        team.setWaypointVehicles(routeId, idx, n);
+        _fillLegCosts(el, distKm, n, r);
+        redraw();
+      });
+    }
+
+    el.querySelectorAll('.mode-btn').forEach(btn => btn.addEventListener('click', () => {
+      team.setWaypointMode(routeId, idx, btn.dataset.mode);
+      el.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+      _setReveal(el, C.isPerVehicle(btn.dataset.mode));
+      redraw();
+    }));
+
+    el.querySelector('[data-delete]').addEventListener('click', () => {
+      team.removeWaypoint(routeId, idx);
+      cgMap.closePopup();
+      redraw();
     });
 
     cgMap.openPopup(coords, el);
@@ -321,6 +512,10 @@ window.CG.ui = (function () {
           : Math.min(Math.max(Math.round(raw * 2) / 2, 0.5), 80);
         team.setMemberHours(id, value);
         field.value = value.toFixed(1);
+        // Hours change everyone's budget share, and with it the route grades
+        cgMap.refreshAllLayers();
+        renderRouteList();
+        renderDashboard();
       });
 
       field.addEventListener('keypress', e => {
@@ -349,9 +544,13 @@ window.CG.ui = (function () {
     return modes.map(m => C.CO2_FACTORS[m]?.icon ?? '').join('');
   }
 
+  /** Explains a route grade: how much of the travellers' (impact-weighted) budget it uses. */
+  function _routeGradeTitle(g) {
+    return `Note ${g.grade}: ${C.formatPercent(g.score)} des Jahresbudgets der Mitreisenden (gewichtet mit Impact, vermeidbares CO₂ doppelt)`;
+  }
+
   function _routeTags(route) {
     const s           = team.getRouteStats(route);
-    const impact      = C.IMPACT_FACTORS[route.impactFactor];
     const memberCount = route.assignedMemberIds.length;
     const tags        = [];
 
@@ -359,31 +558,48 @@ window.CG.ui = (function () {
       tags.push(`<span class="tag" title="Verkehrsmittel">${_modeIcons(s.modes)}</span>`);
     if (route.roundTrip)
       tags.push(`<span class="tag" title="Hin- und Rückreise">⇄</span>`);
-    tags.push(`<span class="tag" title="Impact: ${impact.label}">${impact.icon}</span>`);
+    // Impact is per traveller: show each level that occurs, Hoch first
+    const levels = [...new Set(route.assignedMemberIds.map(mid => team.getMemberImpact(route, mid)))].sort((a, b) => b - a);
+    if (levels.length) {
+      tags.push(`<span class="tag" title="Impact: ${levels.map(l => C.IMPACT_FACTORS[l].label).join(', ')}">${
+        levels.map(l => C.IMPACT_FACTORS[l].icon).join('')}</span>`);
+    }
     tags.push(`<span class="tag" title="${memberCount} Person${memberCount !== 1 ? 'en' : ''}">👤 ${memberCount}</span>`);
 
-    if (s.co2Kg > 0 && memberCount > 0) {
-      const g = team.getRouteGrade(route);
-      tags.push(`<span class="tag tag-grade" style="--grade:${g.color}" title="Note">${g.grade}</span>`);
-    } else {
-      tags.push(`<span class="tag tag-muted" title="Noch keine Note">—</span>`);
-    }
+    const g = s.co2Kg > 0 ? team.getRouteGrade(route) : null;
+    tags.push(g
+      ? `<span class="tag tag-grade" style="--grade:${g.color}" title="${_routeGradeTitle(g)}">${g.grade}</span>`
+      : `<span class="tag tag-muted" title="Noch keine Note">—</span>`);
     return tags.join('');
   }
 
   function _routeSettings(route) {
-    const members = team.getMembers();
+    const members    = team.getMembers();
+    const sharedLvl  = team.getRouteImpact(route);   // null when travellers differ
+    const travelling = route.assignedMemberIds.length > 0;
     const impactButtons = Object.entries(C.IMPACT_FACTORS).map(([key, f]) => `
-      <button class="impact-btn ${+key === route.impactFactor ? 'active' : ''}"
-              data-action="impact" data-impact="${key}"><span class="mode-icon">${f.icon}</span>${f.label}</button>`).join('');
+      <button class="impact-btn ${+key === sharedLvl ? 'active' : ''}" ${travelling ? '' : 'disabled'}
+              data-action="impact" data-impact="${key}"
+              title="${f.label} für alle Mitreisenden"><span class="mode-icon">${f.icon}</span>${f.label}</button>`).join('');
 
     const assignRows = members.length
       ? members.map(m => {
           const assigned = route.assignedMemberIds.includes(m.id);
+          const level    = assigned ? team.getMemberImpact(route, m.id) : null;
+          const picker   = assigned ? `
+              <div class="impact-picker" role="group" aria-label="Impact für ${C.escHtml(m.name)}">
+                ${Object.entries(C.IMPACT_FACTORS).map(([key, f]) => `
+                  <button class="impact-pick ${+key === level ? 'active' : ''}"
+                          data-action="member-impact" data-member-id="${m.id}" data-impact="${key}"
+                          title="Impact ${f.label}" aria-pressed="${+key === level}">${f.icon}</button>`).join('')}
+              </div>` : '';
           return `
             <div class="assign-row ${assigned ? 'assigned' : ''}">
               <span class="member-dot" style="background:${m.color}"></span>
-              <span class="assign-name">${C.escHtml(m.name)}</span>
+              <div class="assign-main">
+                <span class="assign-name">${C.escHtml(m.name)}</span>
+                ${picker}
+              </div>
               <button class="assign-btn ${assigned ? 'assigned' : ''}"
                       data-action="assign" data-member-id="${m.id}"
                       title="${assigned ? 'Entfernen' : 'Hinzufügen'}">${assigned ? '✓' : '+'}</button>
@@ -402,13 +618,17 @@ window.CG.ui = (function () {
           <input type="checkbox" class="switch js-roundtrip" ${route.roundTrip ? 'checked' : ''} />
         </label>
         <div class="field">
-          <span class="field-label">Impact</span>
-          <div class="impact-row">${impactButtons}</div>
-        </div>
-        <div class="field">
-          <span class="field-label">Mitglieder</span>
+          <span class="field-label">Mitglieder · Impact je Person</span>
           ${assignRows}
         </div>
+        ${travelling ? `
+        <details class="impact-all">
+          <summary>Impact für alle Mitreisenden setzen</summary>
+          <div class="impact-all-body">
+            <span class="impact-all-hint">Überschreibt die Einstellungen der einzelnen Personen.</span>
+            <div class="impact-row">${impactButtons}</div>
+          </div>
+        </details>` : ''}
       </div>`;
   }
 
@@ -464,10 +684,22 @@ window.CG.ui = (function () {
         if (_expandedRouteId === id) _expandedRouteId = null;
         cgMap.refreshAllLayers();
         break;
-      case 'impact':
-        team.setRouteImpact(id, e.target.closest('[data-impact]').dataset.impact);
+      case 'impact': {
+        const route = team.getRoute(id);
+        const level = +e.target.closest('[data-impact]').dataset.impact;
+        // Travellers with different levels would lose their individual settings: ask first
+        if (route.assignedMemberIds.length > 1 && team.getRouteImpact(route) === null &&
+            !confirm(`Impact für alle ${route.assignedMemberIds.length} Mitreisenden auf „${C.IMPACT_FACTORS[level].label}“ setzen? Die einzelnen Einstellungen gehen verloren.`)) return;
+        team.setRouteImpact(id, level);
         cgMap.updateRouteLayers(team.getRoute(id));
         break;
+      }
+      case 'member-impact': {
+        const btn = e.target.closest('[data-impact]');
+        team.setMemberImpact(id, btn.dataset.memberId, btn.dataset.impact);
+        cgMap.updateRouteLayers(team.getRoute(id));
+        break;
+      }
       case 'assign': {
         const mid = e.target.closest('[data-member-id]').dataset.memberId;
         if (team.getRoute(id).assignedMemberIds.includes(mid)) team.unassignMember(id, mid);
@@ -523,12 +755,14 @@ window.CG.ui = (function () {
       const name  = route.waypointNames[i] || '';
       const label = name || `${wp[0].toFixed(2)}, ${wp[1].toFixed(2)}`;
       const mode  = i > 0 ? C.CO2_FACTORS[route.waypointModes[i]] : null;
+      const cars  = mode?.perVehicle ? route.waypointVehicles[i] : 0;
       return `
         <div class="wp-item" data-fidx="${i}">
           <span class="wp-num">${i + 1}</span>
           <div class="wp-info">
             <span class="wp-name">${C.escHtml(label)}</span>
-            <span class="wp-coords">${mode ? `${mode.icon} ` : 'Start · '}${wp[0].toFixed(4)}, ${wp[1].toFixed(4)}</span>
+            <span class="wp-coords">${mode ? `${mode.icon} ` : 'Start · '}${cars
+              ? `<span class="vehicle-chip" title="${cars} ${_vehicleWord(cars)}">×${cars}</span> ` : ''}${wp[0].toFixed(4)}, ${wp[1].toFixed(4)}</span>
           </div>
           <button class="icon-btn wp-fly" data-lng="${wp[0]}" data-lat="${wp[1]}" title="Ansehen">⊙</button>
           <button class="icon-btn js-wp-del" data-idx="${i}" title="Entfernen">✕</button>
@@ -571,6 +805,11 @@ window.CG.ui = (function () {
     document.querySelectorAll('#manual-modes .mode-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.mode === _currentMode);
     });
+    _setReveal(document.getElementById('manual-vehicles'), C.isPerVehicle(_currentMode));
+    // Keep in step with a count chosen in a map popup (without the slide animation)
+    if (_manualStepper && +_manualStepper.input.value !== _currentVehicles && document.activeElement !== _manualStepper.input) {
+      _manualStepper.show(_currentVehicles);
+    }
   }
 
   // ── Dashboard ──────────────────────────────────────────────────────────────
@@ -585,8 +824,12 @@ window.CG.ui = (function () {
     const usage = budget > 0 ? (teamCO2 / budget) * 100 : 0;
     document.getElementById('team-co2-total').textContent = C.formatCO2(teamCO2);
     document.getElementById('team-budget-label').textContent = budget > 0
-      ? `${Math.round(usage)} % von ${C.formatCO2(budget)} Budget`
-      : 'Kein Budget gesetzt';
+      ? `${Math.round(usage)} % von ${C.formatCO2(budget)} Jahresbudget`
+      : 'Kein Jahresbudget gesetzt';
+    const avoidable = team.getTeamAvoidableCO2();
+    document.getElementById('team-avoidable-label').textContent = teamCO2 > 0
+      ? `davon vermeidbar: ${C.formatCO2(avoidable)}${avoidable > 0 ? ` (${Math.round((avoidable / teamCO2) * 100)} %)` : ''}`
+      : '';
 
     const bar = document.getElementById('team-budget-bar');
     bar.style.width = `${Math.min(usage, 100)}%`;
@@ -596,6 +839,9 @@ window.CG.ui = (function () {
     const teamGrade  = team.getTeamGrade();
     gradeBadge.textContent = teamGrade ? teamGrade.grade : '—';
     gradeBadge.style.color = teamGrade ? teamGrade.color : '';
+    gradeBadge.title = teamGrade
+      ? `${C.formatPercent(teamGrade.score)} des Jahresbudgets verbraucht (ohne Impact)`
+      : 'Noch keine Emissionen';
 
     document.getElementById('team-impact-badge').textContent =
       Math.round(team.getTeamImpact()).toLocaleString('de');
@@ -609,7 +855,9 @@ window.CG.ui = (function () {
       routeContainer.innerHTML = `<div class="empty-hint">Noch keine Routen.</div>`;
     } else {
       routeContainer.innerHTML = routes.map(r => {
-        const s = team.getRouteStats(r);
+        const s      = team.getRouteStats(r);
+        const g      = s.co2Kg > 0 ? team.getRouteGrade(r) : null;
+        const points = r.assignedMemberIds.reduce((sum, mid) => sum + C.impactPoints(team.getMemberImpact(r, mid)), 0);
         return `
           <div class="dash-route">
             <div>
@@ -627,11 +875,27 @@ window.CG.ui = (function () {
               </div>
               <div class="stat-cell">
                 <div class="stat-label">CO₂ gesamt</div>
-                <div class="stat-value">${C.formatCO2(s.co2Kg * r.assignedMemberIds.length)}</div>
+                <div class="stat-value">${C.formatCO2(s.co2TotalKg)}</div>
               </div>
               <div class="stat-cell">
                 <div class="stat-label">Reisezeit</div>
                 <div class="stat-value">${C.formatTime(s.timeHours)}</div>
+              </div>
+              <div class="stat-cell" title="Gleiche Strecke mit Bahn (bis 1.000 km je Etappe) bzw. Flug (darüber), alle Mitreisenden">
+                <div class="stat-label">Bestmöglich</div>
+                <div class="stat-value">${C.formatCO2(s.bestCo2TotalKg)}</div>
+              </div>
+              <div class="stat-cell" title="CO₂ über dem Bestmöglichen — zählt in der Note doppelt">
+                <div class="stat-label">Vermeidbar</div>
+                <div class="stat-value" ${s.avoidableTotalKg > 0.05 ? 'style="color:var(--danger)"' : ''}>${C.formatCO2(s.avoidableTotalKg)}</div>
+              </div>
+              <div class="stat-cell" title="(Unvermeidbar + 2 × vermeidbar) ÷ Jahresbudget der Mitreisenden × Impact">
+                <div class="stat-label">Budgetanteil</div>
+                <div class="stat-value" ${g ? `style="color:${g.color}"` : ''}>${g ? `${C.formatPercent(g.score)} · ${g.grade}` : '—'}</div>
+              </div>
+              <div class="stat-cell" title="Niedrig 5 · Mittel 10 · Hoch 15 je Person">
+                <div class="stat-label">Impact</div>
+                <div class="stat-value">${points.toLocaleString('de')}</div>
               </div>
             </div>
             ${r.assignedMemberIds.length ? `<div class="dash-trips">${_memberDots(r.assignedMemberIds)}</div>` : ''}
@@ -658,16 +922,22 @@ window.CG.ui = (function () {
       const usagePct    = budget > 0 ? (budgetAlloc > 0 ? (co2 / budgetAlloc) * 100 : 0) : (co2 / maxCO2) * 100;
       const barPct      = Math.min(usagePct, 100);
       const label       = budget > 0
-        ? `${hours}h · ${Math.round(budgetShare)}% Budget · ${Math.round(usagePct)}% Auslastung`
+        ? `${hours}h · ${Math.round(budgetShare)}% des Jahresbudgets · ${Math.round(usagePct)}% verbraucht`
         : `${Math.round(barPct)}% CO₂`;
       const overBudget  = budget > 0 && usagePct > 100;
+      const g           = team.getMemberGrade(m.id);
+      const gradeTag    = g
+        ? `<span class="tag tag-grade" style="--grade:${g.color}"
+                 title="Note ${g.grade}: CO₂ geteilt durch Impact je Route = ${C.formatPercent(g.score)} des eigenen Jahresbudgets">${g.grade}</span>`
+        : '';
 
       const chips = routes
         .filter(route => route.assignedMemberIds.includes(m.id))
         .map(route => {
-          const s    = team.getRouteStats(route);
-          const icon = _modeIcons(s.modes) || '📍';
-          return `<span class="dash-trip-chip">${icon} ${C.escHtml(route.label)} · ${C.formatCO2(s.co2Kg)}</span>`;
+          const s      = team.getRouteStats(route);
+          const icon   = _modeIcons(s.modes) || '📍';
+          const impact = C.IMPACT_FACTORS[team.getMemberImpact(route, m.id)];
+          return `<span class="dash-trip-chip" title="Impact: ${impact.label}">${icon} ${C.escHtml(route.label)} · ${C.formatCO2(s.co2Kg)} ${impact.icon}</span>`;
         }).join('');
 
       return `
@@ -675,7 +945,8 @@ window.CG.ui = (function () {
           <div class="dash-member-header">
             <span class="member-dot" style="background:${m.color}"></span>
             <span class="dash-name">${C.escHtml(m.name)}</span>
-            <span class="dash-co2">${C.formatCO2(co2)}${budget > 0 ? ` · ${C.formatCO2(budgetAlloc)} Budget` : ''}</span>
+            <span class="dash-co2">${C.formatCO2(co2)}${budget > 0 ? ` / ${C.formatCO2(budgetAlloc)} pro Jahr` : ''}</span>
+            ${gradeTag}
           </div>
           <div class="dash-bar-track ${overBudget ? 'over-budget' : ''}">
             <div class="dash-bar" style="width:${barPct}%"></div>
@@ -703,7 +974,7 @@ window.CG.ui = (function () {
       if (!data.length) return showToast('Ort nicht gefunden.');
       const coords = [parseFloat(data[0].lon), parseFloat(data[0].lat)];
       const name   = data[0].display_name.split(',')[0];
-      team.addWaypoint(r.id, coords, name, _currentMode);
+      team.addWaypoint(r.id, coords, name, _currentMode, _currentVehicles);
       cgMap.updateRouteLayers(team.getRoute(r.id));
       cgMap.flyTo(coords, 5);
       input.value = '';

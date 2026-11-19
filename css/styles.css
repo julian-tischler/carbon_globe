@@ -387,6 +387,36 @@ button {
 
 .map-popup .mode-grid { margin-bottom: 0; }
 
+/* Per-mode CO₂ comparison for one leg */
+.map-popup { width: 270px; }
+.map-popup .mode-btn { position: relative; overflow: visible; }
+
+.mode-cost {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.mode-btn.avoidable .mode-cost { color: var(--danger); }
+
+.mode-btn.best { border-color: rgba(74, 222, 128, 0.55); }
+.mode-btn.best::after {
+  content: '🌱';
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.leg-info {
+  margin-top: -2px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
 .popup-title {
   font-weight: 600;
   overflow: hidden;
@@ -397,6 +427,121 @@ button {
 .popup-sub {
   font-size: var(--fs-sm);
   color: var(--text-3);
+}
+
+/* ─── Vehicle stepper (car legs) ────────────────────────────────────────────── */
+/* Slides open/closed by animating the grid row from 0fr to 1fr */
+.reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.24s cubic-bezier(0.4, 0, 0.2, 1),
+              opacity 0.2s ease, margin 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.reveal.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+/* Keeps the hidden content out of the layout, but leaves room for focus rings */
+.reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 3px;
+  margin: 0 -3px;
+}
+
+.reveal:not(.open) .reveal-inner { visibility: hidden; transition: visibility 0s 0.24s; }
+
+/* The popup's flex gap would leave a gap for the closed row */
+.map-popup > .reveal:not(.open) { margin-top: -8px; }
+
+#manual-vehicles .reveal.open { margin-bottom: 10px; }
+
+.vehicle-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 7px 7px 10px;
+  margin-top: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.vehicle-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vehicle-hint {
+  font-size: var(--fs-2xs);
+  line-height: 1.3;
+  color: var(--text-3);
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  cursor: ns-resize;
+}
+
+.stepper-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 50%;
+  font-size: var(--fs-lg);
+  line-height: 1;
+}
+
+.stepper-btn:hover:not(:disabled) { background: var(--accent-soft); color: var(--text-1); }
+.stepper-btn:active:not(:disabled) { transform: scale(0.9); }
+.stepper-btn:disabled { opacity: 0.3; cursor: default; }
+
+input[type="number"].stepper-input {
+  width: 2.6em;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.stepper-input::-webkit-outer-spin-button,
+.stepper-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+input[type="number"].stepper-input:focus { box-shadow: none; background: var(--overlay-2); }
+.stepper:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.vehicle-chip {
+  display: inline-block;
+  padding: 0 5px;
+  background: var(--accent-soft);
+  color: var(--text-1);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-weight: 600;
 }
 
 /* ─── Sidebar ───────────────────────────────────────────────────────────────── */
@@ -821,6 +966,98 @@ button {
   border-color: var(--overlay-4);
 }
 
+/* Name with the traveller's impact picker underneath, so narrow sidebars keep the name */
+.assign-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.assign-main .assign-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.impact-btn:disabled { opacity: 0.45; cursor: default; }
+.impact-btn:disabled:hover { background: var(--surface-2); color: var(--text-2); }
+
+/* "Set impact for everyone": folded away under the traveller list, closed by default */
+.impact-all {
+  border-top: 1px dashed var(--border-strong);
+  padding-top: 8px;
+}
+
+.impact-all summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.impact-all summary::-webkit-details-marker { display: none; }
+
+.impact-all summary::before {
+  content: '▸';
+  transition: transform var(--transition);
+}
+
+.impact-all[open] summary::before { transform: rotate(90deg); }
+.impact-all summary:hover { color: var(--text-1); }
+
+.impact-all-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.impact-all-hint {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/* Per-traveller impact: three icon buttons in a pill */
+.impact-picker {
+  display: flex;
+  flex-shrink: 0;
+  gap: 1px;
+  padding: 2px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+}
+
+.impact-pick {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  line-height: 1;
+  opacity: 0.4;
+  filter: grayscale(0.6);
+  transition: background var(--transition), opacity var(--transition), filter var(--transition);
+}
+
+.impact-pick:hover { opacity: 0.8; filter: none; background: var(--overlay-3); }
+
+.impact-pick.active {
+  opacity: 1;
+  filter: none;
+  background: var(--overlay-4);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
 /* ── Member list ── */
 .member-item {
   display: flex;
@@ -1083,7 +1320,20 @@ input[type="number"].member-hours {
   align-items: center;
 }
 
-.budget-input-wrapper input { padding-right: 34px; }
+.budget-input-wrapper input { padding-right: 72px; }
+
+/* Grade explanation on the Gesamt tab */
+.grade-legend dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.grade-legend dt { font-weight: 600; color: var(--text-1); }
+.grade-legend dt:not(:first-child) { margin-top: 6px; }
+.grade-legend dd { margin: 0; color: var(--text-2); }
 
 .budget-input-suffix {
   position: absolute;

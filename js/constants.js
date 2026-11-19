@@ -7,13 +7,35 @@ window.CG = window.CG || {};
 
 window.CG.constants = (function () {
 
+  // perVehicle: co2PerKm counts per vehicle-km, so a leg's CO₂ scales with the
+  // number of vehicles and is shared by the travellers. Otherwise per person-km.
   const CO2_FACTORS = {
     plane: { label: 'Flugzeug', short: 'Flug',  icon: '✈️',  co2PerKm: null, speedKmh: 800 },
     train: { label: 'Bahn',     short: 'Bahn',  icon: '🚆',  co2PerKm: 9,   speedKmh: 120 },
-    car:   { label: 'Pkw',      short: 'Pkw',   icon: '🚗',  co2PerKm: 226, speedKmh: 90  },
-    ecar:  { label: 'E-Pkw',    short: 'E-Pkw', icon: '⚡',  co2PerKm: 106, speedKmh: 90  },
+    car:   { label: 'Pkw',      short: 'Pkw',   icon: '🚗',  co2PerKm: 226, speedKmh: 90, perVehicle: true },
+    ecar:  { label: 'E-Pkw',    short: 'E-Pkw', icon: '⚡',  co2PerKm: 106, speedKmh: 90, perVehicle: true },
     bus:   { label: 'Fernbus',  short: 'Bus',   icon: '🚌',  co2PerKm: 49,  speedKmh: 80  },
   };
+
+  const MAX_VEHICLES = 20;
+
+  // ── Baseline (cleanest realistic way) ─────────────────────────────────────
+  // Up to OVERLAND_MAX_KM a leg could have been done by train; beyond that the
+  // plane is the realistic choice. CO₂ above the baseline counts as avoidable
+  // and weighs AVOIDABLE_PENALTY times in the route grade.
+  const OVERLAND_MAX_KM   = 1000;
+  const OVERLAND_BASELINE = 'train';
+  const AVOIDABLE_PENALTY = 2;
+
+  function baselineMode(distKm) { return distKm <= OVERLAND_MAX_KM ? OVERLAND_BASELINE : 'plane'; }
+
+  function isPerVehicle(mode) { return !!CO2_FACTORS[mode]?.perVehicle; }
+
+  /** Whole number of vehicles in 1…MAX_VEHICLES; anything invalid becomes 1. */
+  function clampVehicles(value) {
+    const n = Math.round(Number(value));
+    return n >= 1 ? Math.min(n, MAX_VEHICLES) : 1;
+  }
 
   const MEMBER_COLORS = [
     '#4ade80','#f472b6','#60a5fa','#fb923c',
@@ -72,44 +94,85 @@ window.CG.constants = (function () {
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  // ── Impact Factors ────────────────────────────────────────────────────────
-  // Numeric weight used in grade denominator. Higher = journey matters more = grade easier.
+  // ── Impact ────────────────────────────────────────────────────────────────
+  // Set per traveller and route: how necessary the trip is for that person.
+  // weight scales the traveller's budget share in the route grade and divides
+  // their CO₂ in the member grade; points (weight × 10) add up to the
+  // Gesamtimpact, a number that should go up.
   const IMPACT_FACTORS = {
-    1: { label: 'Niedrig',  icon: '🔴', weight: 10 },
-    2: { label: 'Mittel',   icon: '🟡', weight: 20 },
-    3: { label: 'Hoch',     icon: '🟢', weight: 30 },
+    1: { label: 'Niedrig', icon: '🔴', weight: 0.5 },
+    2: { label: 'Mittel',  icon: '🟡', weight: 1   },
+    3: { label: 'Hoch',    icon: '🟢', weight: 1.5 },
   };
+  const DEFAULT_IMPACT = 2;
 
-  // ── Grade thresholds ──────────────────────────────────────────────────────
-  // Applied to: (route CO₂ kg per person × memberCount) / impact weight (10|20|30)
-  // Lower score = better grade.
-  const GRADE_THRESHOLDS = [
-    { max:  20,  grade: 'A', color: '#4ade80' },
-    { max:  60,  grade: 'B', color: '#a3e635' },
-    { max: 150,  grade: 'C', color: '#facc15' },
-    { max: 350,  grade: 'D', color: '#fb923c' },
-    { max: 700,  grade: 'E', color: '#f87171' },
-    { max: Infinity, grade: 'F', color: '#ef4444' },
+  function impactWeight(level) { return (IMPACT_FACTORS[level] ?? IMPACT_FACTORS[DEFAULT_IMPACT]).weight; }
+  function impactPoints(level) { return impactWeight(level) * 10; }
+
+  // ── Grades ────────────────────────────────────────────────────────────────
+  // All grades compare CO₂ with the yearly budget; `max` is the share of
+  // budget (1 = 100 %) up to which a grade applies. Lower share = better.
+  const GRADE_COLORS = { A: '#4ade80', B: '#a3e635', C: '#facc15', D: '#fb923c', E: '#f87171', F: '#ef4444' };
+
+  // One trip: route CO₂ ÷ (Σ travellers' budget share × their impact weight)
+  const ROUTE_GRADE_THRESHOLDS = [
+    { max: 0.05, grade: 'A' },
+    { max: 0.10, grade: 'B' },
+    { max: 0.20, grade: 'C' },
+    { max: 0.35, grade: 'D' },
+    { max: 0.50, grade: 'E' },
+    { max: Infinity, grade: 'F' },
+  ];
+
+  // Gesamtnote: team CO₂ ÷ yearly budget. A up to 50 % (the TU Graz reduction
+  // target), B–E in equal 12.5 % steps up to the budget, anything over budget is F
+  const TEAM_GRADE_THRESHOLDS = [
+    { max: 0.500, grade: 'A' },
+    { max: 0.625, grade: 'B' },
+    { max: 0.750, grade: 'C' },
+    { max: 0.875, grade: 'D' },
+    { max: 1.000, grade: 'E' },
+    { max: Infinity, grade: 'F' },
+  ];
+
+  // Member grade: a member's impact-weighted CO₂ ÷ their yearly budget share
+  const YEAR_GRADE_THRESHOLDS = [
+    { max: 0.25, grade: 'A' },
+    { max: 0.50, grade: 'B' },
+    { max: 0.75, grade: 'C' },
+    { max: 1.00, grade: 'D' },
+    { max: 1.25, grade: 'E' },
+    { max: Infinity, grade: 'F' },
   ];
 
   /**
-   * Calculate route grade.
-   * @param {number} co2Kg        – CO₂ for one person doing the route
-   * @param {number} memberCount  – number of assigned members
-   * @param {number} impactWeight – IMPACT_FACTORS[level].weight (10|20|30)
-   * @returns {{ grade, color, score }}
+   * Grade for a budget share.
+   * @param {number} share      – CO₂ ÷ budget (1 = the whole budget)
+   * @param {Array}  thresholds – ROUTE_, TEAM_ or YEAR_GRADE_THRESHOLDS
+   * @returns {{ grade, color, score }} score is the share itself
    */
-  function calcGrade(co2Kg, memberCount, impactWeight) {
-    const count  = memberCount  || 1;
-    const weight = impactWeight || 1;
-    const score  = (co2Kg * count) / weight;
-    const entry  = GRADE_THRESHOLDS.find(t => score <= t.max) ?? GRADE_THRESHOLDS.at(-1);
-    return { grade: entry.grade, color: entry.color, score };
+  function calcGrade(share, thresholds) {
+    const entry = thresholds.find(t => share <= t.max) ?? thresholds.at(-1);
+    return { grade: entry.grade, color: GRADE_COLORS[entry.grade], score: share };
+  }
+
+  /** Short CO₂ label for tight spots like mode buttons: "5 kg", "170 kg", "1.2 t". */
+  function formatCO2Short(kg) {
+    if (kg >= 999.5) return `${(kg / 1000).toLocaleString('de', { maximumFractionDigits: 1 })} t`;
+    return `${kg < 10 ? kg.toLocaleString('de', { maximumFractionDigits: 1 }) : Math.round(kg)} kg`;
+  }
+
+  function formatPercent(share) {
+    const pct = share * 100;
+    return `${pct < 10 ? pct.toLocaleString('de', { maximumFractionDigits: 1 }) : Math.round(pct)} %`;
   }
 
   return {
-    CO2_FACTORS, MEMBER_COLORS, IMPACT_FACTORS, GRADE_THRESHOLDS, DEFAULT_WORKING_HOURS,
+    CO2_FACTORS, MEMBER_COLORS, IMPACT_FACTORS, DEFAULT_IMPACT, DEFAULT_WORKING_HOURS, MAX_VEHICLES,
+    ROUTE_GRADE_THRESHOLDS, TEAM_GRADE_THRESHOLDS, YEAR_GRADE_THRESHOLDS,
+    OVERLAND_MAX_KM, AVOIDABLE_PENALTY,
+    isPerVehicle, clampVehicles, impactWeight, impactPoints, baselineMode,
     getFlightCO2Factor, calcCO2, calcTravelTime,
-    formatTime, formatCO2, calcGrade, uid, escHtml,
+    formatTime, formatCO2, formatCO2Short, formatPercent, calcGrade, uid, escHtml,
   };
 })();

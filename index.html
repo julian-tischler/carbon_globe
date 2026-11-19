@@ -90,6 +90,8 @@
           <button class="mode-btn" data-mode="ecar"  title="E-Pkw"><span class="mode-icon">⚡</span>E-Pkw</button>
           <button class="mode-btn" data-mode="bus"   title="Fernbus"><span class="mode-icon">🚌</span>Bus</button>
         </div>
+        <!-- Vehicle count for car modes (filled in by ui.js) -->
+        <div id="manual-vehicles"></div>
         <div class="add-form">
           <input type="text" id="search-input" placeholder="Stadt, Flughafen…" />
           <button id="btn-search" class="btn-primary" title="Als Wegpunkt hinzufügen">→</button>
@@ -144,12 +146,14 @@
     <!-- ── TAB: Gesamt-Übersicht ──────────────────────────────────────── -->
     <div id="dash-overview" class="tab-pane dash-pane active">
       <section class="dashboard-hero-card">
-        <div class="hero-label">Gesamte CO₂-Emissionen</div>
+        <div class="hero-label">CO₂-Emissionen im Jahr</div>
         <div class="hero-total" id="team-co2-total">0 kg</div>
-        <div class="hero-progress-track" aria-label="Budget-Auslastung">
+        <div class="hero-progress-track" aria-label="Auslastung des Jahresbudgets">
           <div class="hero-progress-fill" id="team-budget-bar"></div>
         </div>
         <div class="hero-sub" id="team-budget-label"></div>
+        <div class="hero-sub hero-avoidable" id="team-avoidable-label"
+             title="So viel CO₂ wäre mit Bahn (bis 1.000 km) bzw. Flug (darüber) weggefallen"></div>
       </section>
 
       <div class="stat-tiles">
@@ -157,7 +161,7 @@
           <div class="stat-label">Gesamtnote</div>
           <div class="stat-tile-value" id="team-grade-badge">—</div>
         </div>
-        <div class="stat-tile">
+        <div class="stat-tile" title="Jede Person auf jeder Route zählt: Niedrig 5 · Mittel 10 · Hoch 15">
           <div class="stat-label">Gesamtimpact</div>
           <div class="stat-tile-value" id="team-impact-badge">0</div>
         </div>
@@ -172,14 +176,30 @@
       </div>
 
       <section class="dashboard-card">
-        <div class="section-heading">Budget setzen</div>
+        <div class="section-heading">Jahresbudget setzen</div>
         <div class="budget-row">
           <div class="budget-input-wrapper">
             <input type="number" id="budget-input" placeholder="z.B. 5000" min="1" />
-            <span class="budget-input-suffix">kg</span>
+            <span class="budget-input-suffix">kg / Jahr</span>
           </div>
           <button id="btn-set-budget" class="btn-primary">Setzen</button>
         </div>
+      </section>
+
+      <section class="dashboard-card grade-legend">
+        <div class="section-heading">So entstehen die Noten</div>
+        <dl>
+          <dt>Gesamtnote</dt>
+          <dd>CO₂ des ganzen Teams ÷ Jahresbudget. Impact zählt hier nicht.<br />
+              A ≤ 50 % (Reduktionsziel) · B ≤ 62,5 % · C ≤ 75 % · D ≤ 87,5 % · E ≤ 100 % · F über dem Budget</dd>
+          <dt>Route</dt>
+          <dd>CO₂ der Route, vermeidbares CO₂ doppelt gezählt, ÷ Jahresbudget der Mitreisenden, je Person × Impact (Niedrig 0,5 · Mittel 1 · Hoch 1,5).
+              Vermeidbar ist, was über der Bahn (Etappen bis 1.000 km) bzw. dem Flug (darüber) liegt.<br />
+              A ≤ 5 % · B ≤ 10 % · C ≤ 20 % · D ≤ 35 % · E ≤ 50 % · F darüber</dd>
+          <dt>Mitglied</dt>
+          <dd>CO₂ je Route ÷ Impact, summiert ÷ eigenes Jahresbudget.<br />
+              A ≤ 25 % · B ≤ 50 % · C ≤ 75 % · D ≤ 100 % · E ≤ 125 % · F darüber</dd>
+        </dl>
       </section>
     </div>
 

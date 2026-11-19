@@ -54,12 +54,12 @@
     team.setActiveMember(max);
 
     const route = team.addRoute('Konferenz Neu-Delhi');
-    team.addWaypoint(route, [48.2082, 16.3738], 'Wien');
+    team.addWaypoint(route, [16.3738, 48.2082], 'Wien');  // [lng, lat]
     team.addWaypoint(route, [77.1025, 28.5562], 'Neu-Delhi', 'plane');
     team.setRouteRoundTrip(route, true);
-    team.setRouteImpact(route, 3);
     team.assignMember(route, max);
     team.assignMember(route, otto);
+    team.setRouteImpact(route, 3);  // impact is per traveller, so set it after assigning
     team.setActiveRoute(route);
   }
 })();

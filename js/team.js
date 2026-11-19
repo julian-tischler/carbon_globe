@@ -84,6 +84,7 @@ window.CG.team = (function () {
     // Unassign from all routes
     for (const r of _routes.values()) {
       r.assignedMemberIds = r.assignedMemberIds.filter(mid => mid !== id);
+      delete r.memberImpacts[id];
     }
     _changed();
   }
@@ -105,9 +106,10 @@ window.CG.team = (function () {
       waypoints:         [],    // [[lng, lat], …]
       waypointNames:     [],    // string[]
       waypointModes:     [],    // mode of the leg arriving at waypoint i (index 0 unused)
-      roundTrip:         false, // true → every leg is travelled back in reverse
-      impactFactor:      2,     // 1 | 2 | 3
+      waypointVehicles:  [],    // vehicles on the leg arriving at waypoint i (car modes only)
+      roundTrip:        false, // true → every leg is travelled back in reverse
       assignedMemberIds: [],    // string[]
+      memberImpacts:     {},    // memberId → impact level 1 | 2 | 3, one per traveller
     });
     _changed();
     return id;
@@ -139,10 +141,36 @@ window.CG.team = (function () {
     _changed();
   }
 
-  function setRouteImpact(id, factor) {
+  // ── Impact (per traveller) ────────────────────────────────────────────────
+
+  function _validImpact(level) {
+    return Object.hasOwn(C.IMPACT_FACTORS, level) ? Number(level) : C.DEFAULT_IMPACT;
+  }
+
+  /** Sets the same impact for every traveller currently on the route. */
+  function setRouteImpact(id, level) {
     const r = _routes.get(id);
-    if (r) r.impactFactor = Number(factor);
+    if (!r) return;
+    r.assignedMemberIds.forEach(mid => { r.memberImpacts[mid] = _validImpact(level); });
     _changed();
+  }
+
+  function setMemberImpact(routeId, memberId, level) {
+    const r = _routes.get(routeId);
+    if (!r || !r.assignedMemberIds.includes(memberId)) return;
+    r.memberImpacts[memberId] = _validImpact(level);
+    _changed();
+  }
+
+  /** Impact level of one traveller on a route (Mittel if never set). */
+  function getMemberImpact(route, memberId) {
+    return _validImpact(route.memberImpacts?.[memberId]);
+  }
+
+  /** The level shared by all travellers, or null when they differ or nobody travels. */
+  function getRouteImpact(route) {
+    const levels = new Set(route.assignedMemberIds.map(mid => getMemberImpact(route, mid)));
+    return levels.size === 1 ? [...levels][0] : null;
   }
 
   // ── Member assignment ─────────────────────────────────────────────────────
@@ -151,6 +179,7 @@ window.CG.team = (function () {
     const r = _routes.get(routeId);
     if (!r || r.assignedMemberIds.includes(memberId)) return;
     r.assignedMemberIds.push(memberId);
+    r.memberImpacts[memberId] = C.DEFAULT_IMPACT;
     _changed();
   }
 
@@ -158,18 +187,23 @@ window.CG.team = (function () {
     const r = _routes.get(routeId);
     if (!r) return;
     r.assignedMemberIds = r.assignedMemberIds.filter(id => id !== memberId);
+    delete r.memberImpacts[memberId];
     _changed();
   }
 
   // ── Waypoints ─────────────────────────────────────────────────────────────
 
-  /** `mode` is the travel mode of the leg from the previous waypoint to this one. */
-  function addWaypoint(routeId, coords, name, mode = 'plane') {
+  /**
+   * `mode` is the travel mode of the leg from the previous waypoint to this one;
+   * `vehicles` is how many vehicles drive that leg (only counts for car modes).
+   */
+  function addWaypoint(routeId, coords, name, mode = 'plane', vehicles = 1) {
     const r = _routes.get(routeId);
     if (!r) return;
     r.waypoints.push([coords[0], coords[1]]);
     r.waypointNames.push(name || '');
     r.waypointModes.push(mode);
+    r.waypointVehicles.push(C.clampVehicles(vehicles));
     _changed();
   }
 
@@ -180,6 +214,7 @@ window.CG.team = (function () {
     r.waypoints.splice(index, 1);
     r.waypointNames.splice(index, 1);
     r.waypointModes.splice(index, 1);
+    r.waypointVehicles.splice(index, 1);
     _changed();
   }
 
@@ -187,6 +222,13 @@ window.CG.team = (function () {
     const r = _routes.get(routeId);
     if (!r || index <= 0 || index >= r.waypoints.length) return;
     r.waypointModes[index] = mode;
+    _changed();
+  }
+
+  function setWaypointVehicles(routeId, index, vehicles) {
+    const r = _routes.get(routeId);
+    if (!r || index <= 0 || index >= r.waypoints.length) return;
+    r.waypointVehicles[index] = C.clampVehicles(vehicles);
     _changed();
   }
 
@@ -200,39 +242,110 @@ window.CG.team = (function () {
 
   // ── Statistics ────────────────────────────────────────────────────────────
 
-  /** Outbound legs of a route; leg i runs from waypoint i to waypoint i + 1. */
+  /**
+   * Outbound legs of a route; leg i runs from waypoint i to waypoint i + 1.
+   * co2Kg is per person, co2TotalKg for all assigned travellers. On car legs
+   * the CO₂ scales with the vehicles and is split among the travellers; with
+   * nobody assigned, per-person values are shown as if one person travelled.
+   */
   function getRouteLegs(route) {
-    const wp   = route.waypoints;
-    const legs = [];
+    const wp         = route.waypoints;
+    const travellers = route.assignedMemberIds.length;
+    const legs       = [];
     for (let i = 0; i < wp.length - 1; i++) {
       const mode       = route.waypointModes[i + 1] || 'plane';
+      const vehicles   = C.isPerVehicle(mode) ? C.clampVehicles(route.waypointVehicles?.[i + 1]) : null;
       const distanceKm = turf.distance(wp[i], wp[i + 1]);
+      const actual     = legCO2(distanceKm, mode, vehicles, travellers);
+      // Baseline: the same leg by train (≤ OVERLAND_MAX_KM) or plane; never negative
+      const best       = legCO2(distanceKm, C.baselineMode(distanceKm), null, travellers);
       legs.push({
-        from: wp[i], to: wp[i + 1], toIndex: i + 1, mode, distanceKm,
-        co2Kg:     C.calcCO2(distanceKm, mode),
-        timeHours: C.calcTravelTime(distanceKm, mode),
+        from: wp[i], to: wp[i + 1], toIndex: i + 1, mode, vehicles, distanceKm,
+        co2Kg:            actual.perPerson,
+        co2TotalKg:       actual.total,
+        bestCo2Kg:        best.perPerson,
+        bestCo2TotalKg:   best.total,
+        avoidableKg:      Math.max(0, actual.perPerson - best.perPerson),
+        avoidableTotalKg: Math.max(0, actual.total - best.total),
+        timeHours:        C.calcTravelTime(distanceKm, mode),
       });
     }
     return legs;
   }
 
-  /** Stats for one route (single-person CO₂), including the return trip if enabled. */
+  /**
+   * CO₂ of one leg for a given mode: per person and for all travellers.
+   * Car legs scale with the vehicles and are split among the travellers;
+   * with nobody assigned, per person is shown as if one person travelled.
+   */
+  function legCO2(distanceKm, mode, vehicles, travellers) {
+    const base = C.calcCO2(distanceKm, mode); // per vehicle on car legs, else per person
+    if (C.isPerVehicle(mode)) {
+      const n = C.clampVehicles(vehicles);
+      return { perPerson: (base * n) / Math.max(travellers, 1), total: travellers === 0 ? 0 : base * n };
+    }
+    return { perPerson: base, total: base * travellers };
+  }
+
+  /** Stats for one route (per-person and total CO₂), including the return trip if enabled. */
   function getRouteStats(route) {
     const legs = getRouteLegs(route);
     const k    = route.roundTrip ? 2 : 1;
+    const sum  = key => k * legs.reduce((acc, l) => acc + l[key], 0);
     return {
-      distanceKm: k * legs.reduce((sum, l) => sum + l.distanceKm, 0),
-      co2Kg:      k * legs.reduce((sum, l) => sum + l.co2Kg, 0),
-      timeHours:  k * legs.reduce((sum, l) => sum + l.timeHours, 0),
-      modes:      [...new Set(legs.map(l => l.mode))],
+      distanceKm:       sum('distanceKm'),
+      co2Kg:            sum('co2Kg'),
+      co2TotalKg:       sum('co2TotalKg'),
+      bestCo2Kg:        sum('bestCo2Kg'),
+      bestCo2TotalKg:   sum('bestCo2TotalKg'),
+      avoidableKg:      sum('avoidableKg'),
+      avoidableTotalKg: sum('avoidableTotalKg'),
+      timeHours:        sum('timeHours'),
+      modes:            [...new Set(legs.map(l => l.mode))],
     };
   }
 
-  /** Grade for a route, factoring in assigned members and impact. */
+  /** A member's share of the yearly team budget (split by FTE), in kg. */
+  function getMemberBudget(memberId) {
+    return getMemberBudgetAllocation(memberId, _teamBudget);
+  }
+
+  /**
+   * Route grade: the route's CO₂ against the travellers' yearly budget shares,
+   * each share scaled by that traveller's impact weight. Avoidable CO₂ (above
+   * the train/plane baseline) counts AVOIDABLE_PENALTY times:
+   *   (unavoidable + 2 × avoidable) ÷ Σ (budget share × impact weight)
+   * Null while nobody is assigned or there is no budget to compare with.
+   */
   function getRouteGrade(route) {
-    const { co2Kg } = getRouteStats(route);
-    const impact    = C.IMPACT_FACTORS[route.impactFactor];
-    return C.calcGrade(co2Kg, route.assignedMemberIds.length, impact ? impact.weight : 1);
+    const allowance = route.assignedMemberIds.reduce(
+      (sum, mid) => sum + getMemberBudget(mid) * C.impactWeight(getMemberImpact(route, mid)), 0);
+    if (allowance <= 0) return null;
+    const s       = getRouteStats(route);
+    const counted = s.co2TotalKg + (C.AVOIDABLE_PENALTY - 1) * s.avoidableTotalKg;
+    return C.calcGrade(counted / allowance, C.ROUTE_GRADE_THRESHOLDS);
+  }
+
+  /** Team-wide avoidable CO₂: what choosing the baseline everywhere would have saved. */
+  function getTeamAvoidableCO2() {
+    let total = 0;
+    for (const r of _routes.values()) total += getRouteStats(r).avoidableTotalKg;
+    return total;
+  }
+
+  /**
+   * Member grade: the member's CO₂ per route divided by their impact weight
+   * on that route, summed, against their yearly budget share.
+   */
+  function getMemberGrade(memberId) {
+    const budget = getMemberBudget(memberId);
+    if (budget <= 0) return null;
+    let weighted = 0;
+    for (const r of _routes.values()) {
+      if (r.assignedMemberIds.includes(memberId))
+        weighted += getRouteStats(r).co2Kg / C.impactWeight(getMemberImpact(r, memberId));
+    }
+    return C.calcGrade(weighted / budget, C.YEAR_GRADE_THRESHOLDS);
   }
 
   /** Total CO₂ attributed to a member: sum of co2Kg across all routes they're on. */
@@ -245,45 +358,34 @@ window.CG.team = (function () {
     return total;
   }
 
-  /** Team total = sum of (co2Kg × memberCount) per route. */
+  /** Team total = sum of every route's total CO₂ (all assigned travellers). */
   function getTeamCO2() {
     let total = 0;
-    for (const r of _routes.values()) {
-      const { co2Kg } = getRouteStats(r);
-      total += co2Kg * r.assignedMemberIds.length;
-    }
+    for (const r of _routes.values()) total += getRouteStats(r).co2TotalKg;
     return total;
   }
 
-  /** Team impact = sum of (impact weight × memberCount) per route. */
+  /**
+   * Gesamtimpact: every traveller on every route adds their impact points
+   * (Niedrig 5, Mittel 10, Hoch 15). Meant as a number that should go up.
+   */
   function getTeamImpact() {
     let total = 0;
     for (const r of _routes.values()) {
-      const factor = C.IMPACT_FACTORS[r.impactFactor];
-      const weight = factor ? factor.weight : 0;
-      total += weight * r.assignedMemberIds.length;
+      r.assignedMemberIds.forEach(mid => { total += C.impactPoints(getMemberImpact(r, mid)); });
     }
     return total;
   }
 
   /**
-   * Averaged grade across all routes that have actual emissions and at
-   * least one assigned member. Averages the underlying numeric score
-   * (not the letter grades) and re-maps it through the same thresholds,
-   * so it stays consistent with individual route grades.
+   * Gesamtnote: all CO₂ of the year against the yearly budget. Impact is left
+   * out on purpose, so rating trips higher never stretches the budget.
+   * Null until something emits CO₂.
    */
   function getTeamGrade() {
-    const scores = [];
-    for (const r of _routes.values()) {
-      const { co2Kg } = getRouteStats(r);
-      if (co2Kg > 0 && r.assignedMemberIds.length > 0) {
-        scores.push(getRouteGrade(r).score);
-      }
-    }
-    if (!scores.length) return null;
-    const avgScore = scores.reduce((sum, s) => sum + s, 0) / scores.length;
-    const entry = C.GRADE_THRESHOLDS.find(t => avgScore <= t.max) ?? C.GRADE_THRESHOLDS.at(-1);
-    return { grade: entry.grade, color: entry.color, score: avgScore };
+    const co2 = getTeamCO2();
+    if (co2 <= 0 || _teamBudget <= 0) return null;
+    return C.calcGrade(co2 / _teamBudget, C.TEAM_GRADE_THRESHOLDS);
   }
 
   /** Members assigned to at least one route. */
@@ -320,7 +422,9 @@ window.CG.team = (function () {
         waypoints:         r.waypoints.map(p => [p[0], p[1]]),
         waypointNames:     [...r.waypointNames],
         waypointModes:     [...r.waypointModes],
+        waypointVehicles:  [...r.waypointVehicles],
         assignedMemberIds: [...r.assignedMemberIds],
+        memberImpacts:     { ...r.memberImpacts },
       })),
     };
   }
@@ -355,16 +459,24 @@ window.CG.team = (function () {
       });
       const names = Array.isArray(r.waypointNames) ? r.waypointNames : [];
       const modes = Array.isArray(r.waypointModes) ? r.waypointModes : [];
+      // Older files have no vehicle counts: every car leg then uses one vehicle
+      const vehicles = Array.isArray(r.waypointVehicles) ? r.waypointVehicles : [];
+      const assigned = (Array.isArray(r.assignedMemberIds) ? r.assignedMemberIds : [])
+                         .filter(id => memberIds.has(id));
+      // Older files have one impact per route: every traveller gets that level
+      const savedImpacts = r.memberImpacts && typeof r.memberImpacts === 'object' ? r.memberImpacts : {};
+      const memberImpacts = Object.fromEntries(assigned.map(id => [id,
+        _validImpact(Object.hasOwn(savedImpacts, id) ? savedImpacts[id] : r.impactFactor)]));
       return {
         id:                r.id,
         label:             String(r.label || `Route ${i + 1}`),
         waypoints,
         waypointNames:     waypoints.map((_, j) => String(names[j] ?? '')),
         waypointModes:     waypoints.map((_, j) => Object.hasOwn(C.CO2_FACTORS, modes[j]) ? modes[j] : 'plane'),
-        roundTrip:         !!r.roundTrip,
-        impactFactor:      Object.hasOwn(C.IMPACT_FACTORS, r.impactFactor) ? Number(r.impactFactor) : 2,
-        assignedMemberIds: (Array.isArray(r.assignedMemberIds) ? r.assignedMemberIds : [])
-                             .filter(id => memberIds.has(id)),
+        waypointVehicles:  waypoints.map((_, j) => C.clampVehicles(vehicles[j])),
+        roundTrip:        !!r.roundTrip,
+        assignedMemberIds: assigned,
+        memberImpacts,
       };
     });
 
@@ -391,16 +503,18 @@ window.CG.team = (function () {
     // Routes
     addRoute, removeRoute, getRoutes, getRoute,
     setActiveRoute, getActiveRoute, getActiveRouteId,
-    setRouteLabel, setRouteRoundTrip, setRouteImpact,
+    setRouteLabel, setRouteRoundTrip,
+    // Impact (per traveller)
+    setRouteImpact, setMemberImpact, getMemberImpact, getRouteImpact,
     // Assignment
     assignMember, unassignMember,
     // Waypoints
-    addWaypoint, removeWaypoint, moveWaypoint, setWaypointMode,
+    addWaypoint, removeWaypoint, moveWaypoint, setWaypointMode, setWaypointVehicles,
     // Stats
-    getRouteLegs, getRouteStats, getRouteGrade, getMemberCO2, getTeamCO2, getTeamGrade, getTeamImpact,
-    getTravellingMemberCount,
-    // Budget
-    setTeamBudget, getTeamBudget,
+    getRouteLegs, legCO2, getRouteStats, getRouteGrade, getMemberGrade, getMemberCO2,
+    getTeamCO2, getTeamAvoidableCO2, getTeamGrade, getTeamImpact, getTravellingMemberCount,
+    // Budget (per year)
+    setTeamBudget, getTeamBudget, getMemberBudget,
     // Serialization
     serialize, deserialize,
     // Change notification

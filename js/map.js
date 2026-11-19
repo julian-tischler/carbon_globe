@@ -208,24 +208,51 @@ window.CG.map = (function () {
       }), { sdf: true, pixelRatio: 2 });
     }
 
-    // Mode badges: emoji on a white disc
-    Object.entries(C.CO2_FACTORS).forEach(([mode, f]) => {
-      const id = `cg-mode-${mode}`;
-      if (_map.hasImage(id)) return;
-      _map.addImage(id, _canvasImage(44, 44, ctx => {
-        ctx.fillStyle   = '#ffffff';
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+    // Mode badges: emoji on a white disc (car badges with a count are added on demand)
+    Object.keys(C.CO2_FACTORS).forEach(mode => _ensureModeImage(mode, null));
+  }
+
+  function _modeImageId(mode, vehicles) {
+    return vehicles ? `cg-mode-${mode}-${vehicles}` : `cg-mode-${mode}`;
+  }
+
+  /** Emoji on a white disc; with `vehicles`, plus a count bubble at the top right. */
+  function _ensureModeImage(mode, vehicles) {
+    const id = _modeImageId(mode, vehicles);
+    if (_map.hasImage(id)) return;
+    const icon = C.CO2_FACTORS[mode]?.icon ?? '';
+    // The count version is wider but keeps the disc centred, so both sit on the leg midpoint
+    const w = vehicles ? 68 : 44, h = vehicles ? 52 : 44;
+    const cx = w / 2, cy = h / 2;
+    _map.addImage(id, _canvasImage(w, h, ctx => {
+      ctx.fillStyle   = '#ffffff';
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.lineWidth   = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font         = '22px sans-serif';
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(icon, cx, cy + 2);
+
+      if (vehicles) {
+        const label = `×${vehicles}`;
+        ctx.font = 'bold 15px sans-serif';
+        const bw = Math.max(24, ctx.measureText(label).width + 12);
+        const bx = Math.min(w - bw - 1, cx + 8), by = 1, bh = 22;
+        ctx.fillStyle   = '#0f172a';
+        ctx.strokeStyle = '#ffffff';
         ctx.lineWidth   = 2;
         ctx.beginPath();
-        ctx.arc(22, 22, 20, 0, Math.PI * 2);
+        ctx.roundRect(bx, by, bw, bh, bh / 2);
         ctx.fill();
         ctx.stroke();
-        ctx.font         = '22px sans-serif';
-        ctx.textAlign    = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(f.icon, 22, 24);
-      }), { pixelRatio: 2 });
-    });
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, bx + bw / 2, by + bh / 2 + 1);
+      }
+    }), { pixelRatio: 2 });
   }
 
   // ── Colour ────────────────────────────────────────────────────────────────
@@ -233,7 +260,7 @@ window.CG.map = (function () {
   function _routeColor(route) {
     const { co2Kg } = window.CG.team.getRouteStats(route);
     if (co2Kg === 0) return DEFAULT_COLOR;
-    return window.CG.team.getRouteGrade(route).color;
+    return window.CG.team.getRouteGrade(route)?.color ?? DEFAULT_COLOR; // no grade without travellers
   }
 
   // ── Layer management ──────────────────────────────────────────────────────
@@ -278,7 +305,7 @@ window.CG.map = (function () {
       _map.addLayer({
         id: id.mode, type: 'symbol', source: id.midSrc,
         layout: {
-          'icon-image':            ['concat', 'cg-mode-', ['get', 'mode']],
+          'icon-image':            ['get', 'icon'],
           'icon-allow-overlap':    true,
           'icon-ignore-placement': true,
         },
@@ -337,7 +364,8 @@ window.CG.map = (function () {
         lines.push(turf.lineString([leg.from, leg.to], props));
       }
       const mid = turf.midpoint(leg.from, leg.to);
-      mid.properties = props;
+      _ensureModeImage(leg.mode, leg.vehicles);
+      mid.properties = { ...props, icon: _modeImageId(leg.mode, leg.vehicles) };
       mids.push(mid);
     });
 
