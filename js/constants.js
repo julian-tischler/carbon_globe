@@ -10,11 +10,11 @@ window.CG.constants = (function () {
   // perVehicle: co2PerKm counts per vehicle-km, so a leg's CO₂ scales with the
   // number of vehicles and is shared by the travellers. Otherwise per person-km.
   const CO2_FACTORS = {
-    plane: { label: 'Flugzeug', short: 'Flug',  icon: '✈️',  co2PerKm: null, speedKmh: 800 },
-    train: { label: 'Bahn',     short: 'Bahn',  icon: '🚆',  co2PerKm: 9,   speedKmh: 120 },
-    car:   { label: 'Pkw',      short: 'Pkw',   icon: '🚗',  co2PerKm: 226, speedKmh: 90, perVehicle: true },
-    ecar:  { label: 'E-Pkw',    short: 'E-Pkw', icon: '⚡',  co2PerKm: 106, speedKmh: 90, perVehicle: true },
-    bus:   { label: 'Fernbus',  short: 'Bus',   icon: '🚌',  co2PerKm: 49,  speedKmh: 80  },
+    plane: { label: 'Flugzeug', short: 'Flug',  icon: 'plane', co2PerKm: null, speedKmh: 800 },
+    train: { label: 'Bahn',     short: 'Bahn',  icon: 'train', co2PerKm: 9,   speedKmh: 120 },
+    car:   { label: 'Pkw',      short: 'Pkw',   icon: 'car',   co2PerKm: 226, speedKmh: 90, perVehicle: true },
+    ecar:  { label: 'E-Pkw',    short: 'E-Pkw', icon: 'ecar',  co2PerKm: 106, speedKmh: 90, perVehicle: true },
+    bus:   { label: 'Fernbus',  short: 'Bus',   icon: 'bus',   co2PerKm: 49,  speedKmh: 80  },
   };
 
   const MAX_VEHICLES = 20;
@@ -96,21 +96,22 @@ window.CG.constants = (function () {
 
   // ── Impact ────────────────────────────────────────────────────────────────
   // Set per traveller and route: how necessary the trip is for that person.
-  // weight scales the traveller's budget share in the route grade and divides
-  // their CO₂ in the member grade; points (weight × 10) add up to the
-  // Gesamtimpact, a number that should go up.
+  // weight scales the traveller's budget share in the route grade; gradeShift
+  // moves the member grade (+1 = one grade better); points (weight × 10) add up
+  // to the Gesamtimpact, a number that should go up.
   const IMPACT_FACTORS = {
-    1: { label: 'Niedrig', icon: '🔴', weight: 0.5 },
-    2: { label: 'Mittel',  icon: '🟡', weight: 1   },
-    3: { label: 'Hoch',    icon: '🟢', weight: 1.5 },
+    1: { label: 'Niedrig', color: '#ef4444', weight: 0.5, gradeShift: -1 },
+    2: { label: 'Mittel',  color: '#eab308', weight: 1,   gradeShift:  0 },
+    3: { label: 'Hoch',    color: '#22c55e', weight: 1.5, gradeShift: +1 },
   };
   const DEFAULT_IMPACT = 2;
 
   function impactWeight(level) { return (IMPACT_FACTORS[level] ?? IMPACT_FACTORS[DEFAULT_IMPACT]).weight; }
   function impactPoints(level) { return impactWeight(level) * 10; }
+  function impactShift(level)  { return (IMPACT_FACTORS[level] ?? IMPACT_FACTORS[DEFAULT_IMPACT]).gradeShift; }
 
   // ── Grades ────────────────────────────────────────────────────────────────
-  // All grades compare CO₂ with the yearly budget; `max` is the share of
+  // All grades compare CO₂ with the budget (its period is up to the user); `max` is the share of
   // budget (1 = 100 %) up to which a grade applies. Lower share = better.
   const GRADE_COLORS = { A: '#4ade80', B: '#a3e635', C: '#facc15', D: '#fb923c', E: '#f87171', F: '#ef4444' };
 
@@ -124,7 +125,7 @@ window.CG.constants = (function () {
     { max: Infinity, grade: 'F' },
   ];
 
-  // Gesamtnote: team CO₂ ÷ yearly budget. A up to 50 % (the TU Graz reduction
+  // Gesamtnote (and member grade, before the impact shift): CO₂ ÷ budget. A up to 50 % (the TU Graz reduction
   // target), B–E in equal 12.5 % steps up to the budget, anything over budget is F
   const TEAM_GRADE_THRESHOLDS = [
     { max: 0.500, grade: 'A' },
@@ -135,25 +136,24 @@ window.CG.constants = (function () {
     { max: Infinity, grade: 'F' },
   ];
 
-  // Member grade: a member's impact-weighted CO₂ ÷ their yearly budget share
-  const YEAR_GRADE_THRESHOLDS = [
-    { max: 0.25, grade: 'A' },
-    { max: 0.50, grade: 'B' },
-    { max: 0.75, grade: 'C' },
-    { max: 1.00, grade: 'D' },
-    { max: 1.25, grade: 'E' },
-    { max: Infinity, grade: 'F' },
-  ];
 
   /**
    * Grade for a budget share.
    * @param {number} share      – CO₂ ÷ budget (1 = the whole budget)
-   * @param {Array}  thresholds – ROUTE_, TEAM_ or YEAR_GRADE_THRESHOLDS
+   * @param {Array}  thresholds – ROUTE_ or TEAM_GRADE_THRESHOLDS
    * @returns {{ grade, color, score }} score is the share itself
    */
   function calcGrade(share, thresholds) {
     const entry = thresholds.find(t => share <= t.max) ?? thresholds.at(-1);
     return { grade: entry.grade, color: GRADE_COLORS[entry.grade], score: share };
+  }
+
+  const GRADES = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+  /** Moves a grade by `steps` (+1 = one better), clamped to A…F. */
+  function shiftGrade(grade, steps) {
+    const idx = Math.min(GRADES.length - 1, Math.max(0, GRADES.indexOf(grade) - steps));
+    return GRADES[idx];
   }
 
   /** Short CO₂ label for tight spots like mode buttons: "5 kg", "170 kg", "1.2 t". */
@@ -169,10 +169,10 @@ window.CG.constants = (function () {
 
   return {
     CO2_FACTORS, MEMBER_COLORS, IMPACT_FACTORS, DEFAULT_IMPACT, DEFAULT_WORKING_HOURS, MAX_VEHICLES,
-    ROUTE_GRADE_THRESHOLDS, TEAM_GRADE_THRESHOLDS, YEAR_GRADE_THRESHOLDS,
+    GRADE_COLORS, ROUTE_GRADE_THRESHOLDS, TEAM_GRADE_THRESHOLDS, GRADES,
     OVERLAND_MAX_KM, AVOIDABLE_PENALTY,
-    isPerVehicle, clampVehicles, impactWeight, impactPoints, baselineMode,
+    isPerVehicle, clampVehicles, impactWeight, impactPoints, impactShift, baselineMode,
     getFlightCO2Factor, calcCO2, calcTravelTime,
-    formatTime, formatCO2, formatCO2Short, formatPercent, calcGrade, uid, escHtml,
+    formatTime, formatCO2, formatCO2Short, formatPercent, calcGrade, shiftGrade, uid, escHtml,
   };
 })();

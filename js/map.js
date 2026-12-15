@@ -216,32 +216,31 @@ window.CG.map = (function () {
     return vehicles ? `cg-mode-${mode}-${vehicles}` : `cg-mode-${mode}`;
   }
 
-  /** Emoji on a white disc; with `vehicles`, plus a count bubble at the top right. */
-  function _ensureModeImage(mode, vehicles) {
-    const id = _modeImageId(mode, vehicles);
-    if (_map.hasImage(id)) return;
-    const icon = C.CO2_FACTORS[mode]?.icon ?? '';
-    // The count version is wider but keeps the disc centred, so both sit on the leg midpoint
-    const w = vehicles ? 68 : 44, h = vehicles ? 52 : 44;
+  /** Mode icon on a white disc; with `vehicles`, plus a count bubble at the top right. */
+  function _drawModeImage(mode, vehicles) {
+    // Sizes in canvas px (pixelRatio 2, so half on screen). The count version is wider
+    // but keeps the disc centred, so both sit on the leg midpoint.
+    const R = 28, ICON = 34;
+    const w = vehicles ? 92 : 2 * R + 4, h = vehicles ? 72 : 2 * R + 4;
     const cx = w / 2, cy = h / 2;
-    _map.addImage(id, _canvasImage(w, h, ctx => {
+    return _canvasImage(w, h, ctx => {
       ctx.fillStyle   = '#ffffff';
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
       ctx.lineWidth   = 2;
       ctx.beginPath();
-      ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.font         = '22px sans-serif';
-      ctx.textAlign    = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(icon, cx, cy + 2);
+      const icon = C.CO2_FACTORS[mode]?.icon;
+      if (icon) CG.icons.draw(ctx, icon, cx - ICON / 2, cy - ICON / 2, ICON, '#0f172a');
 
       if (vehicles) {
         const label = `×${vehicles}`;
-        ctx.font = 'bold 15px sans-serif';
-        const bw = Math.max(24, ctx.measureText(label).width + 12);
-        const bx = Math.min(w - bw - 1, cx + 8), by = 1, bh = 22;
+        ctx.font         = 'bold 18px sans-serif';
+        ctx.textAlign    = 'center';
+        ctx.textBaseline = 'middle';
+        const bw = Math.max(28, ctx.measureText(label).width + 14);
+        const bx = Math.min(w - bw - 1, cx + 11), by = 1, bh = 26;
         ctx.fillStyle   = '#0f172a';
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth   = 2;
@@ -252,7 +251,13 @@ window.CG.map = (function () {
         ctx.fillStyle = '#ffffff';
         ctx.fillText(label, bx + bw / 2, by + bh / 2 + 1);
       }
-    }), { pixelRatio: 2 });
+    });
+  }
+
+  function _ensureModeImage(mode, vehicles) {
+    const id = _modeImageId(mode, vehicles);
+    if (_map.hasImage(id)) return;
+    _map.addImage(id, _drawModeImage(mode, vehicles), { pixelRatio: 2 });
   }
 
   // ── Colour ────────────────────────────────────────────────────────────────

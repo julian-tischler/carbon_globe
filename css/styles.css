@@ -402,13 +402,17 @@ button {
 .mode-btn.avoidable .mode-cost { color: var(--danger); }
 
 .mode-btn.best { border-color: rgba(74, 222, 128, 0.55); }
-.mode-btn.best::after {
-  content: '🌱';
+.mode-btn.best::after {          /* Tabler "leaf" as a mask, so it can take any colour */
+  content: '';
   position: absolute;
-  top: -7px;
+  top: -6px;
   right: -5px;
-  font-size: 0.75rem;
-  line-height: 1;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background-color: #22c55e;
+  -webkit-mask: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M5 21c.5 -4.5 2.5 -8 7 -10"/%3E%3Cpath d="M9 18c6.218 0 10.5 -3.288 11 -12v-2h-4.014c-9 0 -11.986 4 -12 9c0 1 0 3 2 5h3l.014 0"/%3E%3C/svg%3E') center / 13px no-repeat;
+          mask: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M5 21c.5 -4.5 2.5 -8 7 -10"/%3E%3Cpath d="M9 18c6.218 0 10.5 -3.288 11 -12v-2h-4.014c-9 0 -11.986 4 -12 9c0 1 0 3 2 5h3l.014 0"/%3E%3C/svg%3E') center / 13px no-repeat;
 }
 
 .leg-info {
@@ -891,7 +895,21 @@ input[type="number"].stepper-input:focus { box-shadow: none; background: var(--o
   font-size: var(--fs-xs);
 }
 
-.mode-icon { font-size: var(--fs-lg); line-height: 1.2; }
+.mode-icon { display: inline-flex; font-size: var(--fs-lg); line-height: 1.2; }
+
+/* ── Tabler icons (js/icons.js) ── */
+.icon {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  flex-shrink: 0;
+  vertical-align: -0.2em;
+}
+.mode-icon .icon   { width: 1.25em; height: 1.25em; }
+.impact-dot        { width: 0.95em; height: 0.95em; vertical-align: -0.12em; }
+[data-icon]        { display: inline-flex; align-items: center; }
+.logo-icon         { color: var(--accent); }
+.logo-svg          { width: 22px; height: 22px; }
 
 /* ── Collapsible list header ── */
 .list-toggle {
@@ -1231,6 +1249,8 @@ input[type="number"].member-hours {
 
 /* ── Gesamt: hero + stat tiles ── */
 .dashboard-hero-card {
+  /* --grade-color is set from ui.js to the current Gesamtnote's colour */
+  --hero-color: var(--grade-color, var(--accent));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1252,7 +1272,8 @@ input[type="number"].member-hours {
   font-size: var(--fs-display);
   font-weight: 700;
   line-height: 1;
-  color: var(--accent);
+  color: var(--hero-color);
+  transition: color 0.3s ease;
 }
 
 .hero-sub {
@@ -1273,12 +1294,82 @@ input[type="number"].member-hours {
 .hero-progress-fill {
   width: 0%;
   height: 100%;
-  background: var(--accent);
+  background: var(--hero-color);
   border-radius: var(--radius-pill);
-  transition: width 0.4s ease;
+  transition: width 0.4s ease, background-color 0.3s ease;
 }
 
-.hero-progress-fill.over-budget { background: var(--danger); }
+/* Light theme: the pale grade colours (yellow, lime) need darkening to stay readable as text */
+body.light-theme .dashboard-hero-card {
+  --hero-color: color-mix(in srgb, var(--grade-color, var(--accent)) 78%, #000);
+}
+
+/* Grade zones under the bar: thin strip per grade, letters below */
+.hero-meter { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.hero-meter .hero-progress-track { margin-top: 0; }
+
+.hero-scale {
+  position: relative;
+  height: 30px;
+}
+
+.hero-zone {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  padding: 0 1px;
+  box-sizing: border-box;
+}
+
+.hero-zone::before {           /* the strip itself */
+  content: '';
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--zone-color);
+  opacity: 0.35;
+  transition: opacity 0.3s ease, height 0.3s ease;
+}
+
+.hero-zone.reached::before { opacity: 0.8; }
+.hero-zone.active::before  { opacity: 1; height: 5px; }
+
+.hero-zone span {
+  display: block;
+  margin-top: 2px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--zone-color);
+  opacity: 0.55;
+}
+
+.hero-zone.active span { opacity: 1; }
+
+.hero-mark {                   /* "Ziel" / "Budget" labels at 50 % and 100 % */
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  font-size: 9.5px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.hero-mark::before {           /* tick up to the strip */
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 1px;
+  height: 14px;
+  background: var(--text-3);
+  opacity: 0.5;
+}
 
 .stat-tiles {
   display: grid;
@@ -1320,9 +1411,100 @@ input[type="number"].member-hours {
   align-items: center;
 }
 
-.budget-input-wrapper input { padding-right: 72px; }
+.budget-input-wrapper input { padding-right: 44px; }
 
-/* Grade explanation on the Gesamt tab */
+/* Grade explanation on the Gesamt tab: sentence → chain → scale, formulas folded */
+.legend-grade { margin-bottom: 16px; }
+
+.legend-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.legend-text {
+  margin: 2px 0 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.legend-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-chain span {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--overlay-3);
+  font-size: 0.8rem;
+  color: var(--text-1);
+}
+
+.legend-chain i { font-style: normal; font-size: 0.8rem; color: var(--text-3); }
+
+.legend-scale { margin-top: 8px; }
+
+.legend-zones {
+  display: flex;
+  height: 15px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.legend-zones span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.legend-marks {
+  position: relative;
+  height: 16px;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.legend-marks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.legend-marks .start { left: 0; transform: none; }
+
+.legend-impacts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+
+.legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--overlay-4);
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  color: var(--text-1);
+}
+
+.legend-formulas {
+  border-top: 1px solid var(--overlay-3);
+  padding-top: 10px;
+}
+
+.legend-formulas summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  user-select: none;
+}
+
+.legend-formulas summary:hover { color: var(--text-1); }
+.legend-formulas[open] summary { margin-bottom: 8px; }
+
 .grade-legend dl {
   display: grid;
   gap: 4px;
@@ -1334,6 +1516,17 @@ input[type="number"].member-hours {
 .grade-legend dt { font-weight: 600; color: var(--text-1); }
 .grade-legend dt:not(:first-child) { margin-top: 6px; }
 .grade-legend dd { margin: 0; color: var(--text-2); }
+.grade-legend .legend-note { font-weight: 400; color: var(--text-3); font-size: 0.9em; }
+
+/* KaTeX formulas: scroll sideways instead of overflowing the narrow sidebar */
+.grade-legend .tex {
+  margin: 4px 0 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  color: var(--text-1);
+}
+.grade-legend .tex .katex-display { margin: 0; text-align: left; }
+.grade-legend .tex .katex-display > .katex { text-align: left; font-size: 1.05em; }
 
 .budget-input-suffix {
   position: absolute;
@@ -1545,3 +1738,13 @@ input[type="number"].member-hours {
     font-size: var(--fs-xs);
   }
 }
+
+/* Third-party credits in the info panel */
+.info-credits {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--overlay-3);
+  font-size: 0.85em;
+  color: var(--text-3);
+}
+.info-credits a { color: inherit; text-decoration: underline; }

@@ -5,6 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CarbonGlobe · CO₂ Dienstreisen</title>
+  <link rel="icon" type="image/svg+xml" href="img/logo.svg" />
 
   <!-- MapLibre GL JS -->
   <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -12,6 +13,10 @@
 
   <!-- Turf (global) -->
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+
+  <!-- KaTeX (formulas in "So entstehen die Noten") -->
+  <link  href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 
   <link rel="stylesheet" href="css/styles.css" />
 </head>
@@ -25,7 +30,29 @@
 
     <!-- Logo -->
     <div class="sidebar-logo">
-      <div class="logo-icon">🌍</div>
+      <!-- Logo: same artwork as img/logo.svg, inlined so it takes the accent colour -->
+      <div class="logo-icon">
+        <svg class="logo-svg" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <defs>
+            <!-- gap in the globe around the leaf -->
+            <mask id="cg-logo-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+              <rect width="24" height="24" fill="#fff" stroke="none"/>
+              <path d="M14.2 9.8c0 -4.6 3.1 -7.8 7.8 -7.8c0 4.7 -3.1 7.8 -7.8 7.8z" fill="#000" stroke="#000" stroke-width="3.4"/>
+            </mask>
+            <!-- vein cut out of the leaf -->
+            <mask id="cg-logo-vein" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+              <rect width="24" height="24" fill="#fff" stroke="none"/>
+              <path d="M15.6 8.4l4.2 -4.2" stroke="#000" stroke-width="1.1"/>
+            </mask>
+          </defs>
+          <g mask="url(#cg-logo-gap)">
+            <circle cx="10.5" cy="13.5" r="8.3"/>
+            <ellipse cx="10.5" cy="13.5" rx="3.4" ry="8.3"/>
+            <path d="M2.2 13.5h16.6"/>
+          </g>
+          <path mask="url(#cg-logo-vein)" d="M14.2 9.8c0 -4.6 3.1 -7.8 7.8 -7.8c0 4.7 -3.1 7.8 -7.8 7.8z" fill="currentColor" stroke-width="1.2"/>
+        </svg>
+      </div>
       <div>
         <div class="logo-text">CarbonGlobe</div>
         <div class="logo-sub">CO₂ Dienstreisen</div>
@@ -34,9 +61,9 @@
 
     <!-- New plan, and save / load the whole planning state as a JSON file -->
     <div class="file-bar">
-      <button id="btn-new" class="btn-secondary" title="Leere Planung beginnen">📄 Neu</button>
-      <button id="btn-save" class="btn-secondary" title="Als JSON-Datei speichern">💾 Speichern</button>
-      <button id="btn-load" class="btn-secondary" title="JSON-Datei laden">📂 Laden</button>
+      <button id="btn-new" class="btn-secondary" title="Leere Planung beginnen"><span data-icon="file-plus"></span> Neu</button>
+      <button id="btn-save" class="btn-secondary" title="Als JSON-Datei speichern"><span data-icon="save"></span> Speichern</button>
+      <button id="btn-load" class="btn-secondary" title="JSON-Datei laden"><span data-icon="folder-open"></span> Laden</button>
       <input type="file" id="load-input" accept=".json,application/json" hidden />
     </div>
 
@@ -56,7 +83,7 @@
         <div class="form-stack">
           <input type="text" id="new-member-name" placeholder="Name eingeben…" />
           <input type="number" id="new-member-hours" placeholder="Arbeitsstunden / Woche (Standard: 40)" min="0.5" max="80" step="0.5" />
-          <button id="btn-add-member" class="btn-primary btn-block">+ Mitglied hinzufügen</button>
+          <button id="btn-add-member" class="btn-primary btn-block"><span data-icon="plus"></span> Mitglied hinzufügen</button>
         </div>
       </div>
 
@@ -74,7 +101,7 @@
         <div class="section-title">Route hinzufügen</div>
         <div class="form-stack">
           <input type="text" id="new-route-name" placeholder="Routenname (z.B. Konferenz Wien)…" />
-          <button id="btn-add-route" class="btn-primary btn-block">+ Route hinzufügen</button>
+          <button id="btn-add-route" class="btn-primary btn-block"><span data-icon="plus"></span> Route hinzufügen</button>
         </div>
         <div class="section-title spaced">Routen</div>
         <div id="route-list"></div>
@@ -84,17 +111,17 @@
       <div class="section">
         <div class="section-title">Manuell</div>
         <div id="manual-modes" class="mode-grid">
-          <button class="mode-btn" data-mode="plane" title="Flug"><span class="mode-icon">✈️</span>Flug</button>
-          <button class="mode-btn" data-mode="train" title="Bahn"><span class="mode-icon">🚆</span>Bahn</button>
-          <button class="mode-btn" data-mode="car"   title="Pkw"><span class="mode-icon">🚗</span>Pkw</button>
-          <button class="mode-btn" data-mode="ecar"  title="E-Pkw"><span class="mode-icon">⚡</span>E-Pkw</button>
-          <button class="mode-btn" data-mode="bus"   title="Fernbus"><span class="mode-icon">🚌</span>Bus</button>
+          <button class="mode-btn" data-mode="plane" title="Flug"><span class="mode-icon" data-icon="plane"></span>Flug</button>
+          <button class="mode-btn" data-mode="train" title="Bahn"><span class="mode-icon" data-icon="train"></span>Bahn</button>
+          <button class="mode-btn" data-mode="car"   title="Pkw"><span class="mode-icon" data-icon="car"></span>Pkw</button>
+          <button class="mode-btn" data-mode="ecar"  title="E-Pkw"><span class="mode-icon" data-icon="ecar"></span>E-Pkw</button>
+          <button class="mode-btn" data-mode="bus"   title="Fernbus"><span class="mode-icon" data-icon="bus"></span>Bus</button>
         </div>
         <!-- Vehicle count for car modes (filled in by ui.js) -->
         <div id="manual-vehicles"></div>
         <div class="add-form">
           <input type="text" id="search-input" placeholder="Stadt, Flughafen…" />
-          <button id="btn-search" class="btn-primary" title="Als Wegpunkt hinzufügen">→</button>
+          <button id="btn-search" class="btn-primary" title="Als Wegpunkt hinzufügen"><span data-icon="arrow-right"></span></button>
         </div>
       </div>
 
@@ -145,11 +172,15 @@
 
     <!-- ── TAB: Gesamt-Übersicht ──────────────────────────────────────── -->
     <div id="dash-overview" class="tab-pane dash-pane active">
-      <section class="dashboard-hero-card">
-        <div class="hero-label">CO₂-Emissionen im Jahr</div>
+      <section class="dashboard-hero-card" id="team-hero">
+        <div class="hero-label">CO₂-Emissionen</div>
         <div class="hero-total" id="team-co2-total">0 kg</div>
-        <div class="hero-progress-track" aria-label="Auslastung des Jahresbudgets">
-          <div class="hero-progress-fill" id="team-budget-bar"></div>
+        <div class="hero-meter">
+          <div class="hero-progress-track" aria-label="Auslastung des Budgets">
+            <div class="hero-progress-fill" id="team-budget-bar"></div>
+          </div>
+          <!-- Grade zones (from TEAM_GRADE_THRESHOLDS), filled in by ui.js -->
+          <div class="hero-scale" id="team-grade-scale" aria-hidden="true"></div>
         </div>
         <div class="hero-sub" id="team-budget-label"></div>
         <div class="hero-sub hero-avoidable" id="team-avoidable-label"
@@ -176,11 +207,11 @@
       </div>
 
       <section class="dashboard-card">
-        <div class="section-heading">Jahresbudget setzen</div>
+        <div class="section-heading">Budget setzen</div>
         <div class="budget-row">
           <div class="budget-input-wrapper">
             <input type="number" id="budget-input" placeholder="z.B. 5000" min="1" />
-            <span class="budget-input-suffix">kg / Jahr</span>
+            <span class="budget-input-suffix">kg</span>
           </div>
           <button id="btn-set-budget" class="btn-primary">Setzen</button>
         </div>
@@ -188,18 +219,70 @@
 
       <section class="dashboard-card grade-legend">
         <div class="section-heading">So entstehen die Noten</div>
-        <dl>
-          <dt>Gesamtnote</dt>
-          <dd>CO₂ des ganzen Teams ÷ Jahresbudget. Impact zählt hier nicht.<br />
-              A ≤ 50 % (Reduktionsziel) · B ≤ 62,5 % · C ≤ 75 % · D ≤ 87,5 % · E ≤ 100 % · F über dem Budget</dd>
-          <dt>Route</dt>
-          <dd>CO₂ der Route, vermeidbares CO₂ doppelt gezählt, ÷ Jahresbudget der Mitreisenden, je Person × Impact (Niedrig 0,5 · Mittel 1 · Hoch 1,5).
-              Vermeidbar ist, was über der Bahn (Etappen bis 1.000 km) bzw. dem Flug (darüber) liegt.<br />
-              A ≤ 5 % · B ≤ 10 % · C ≤ 20 % · D ≤ 35 % · E ≤ 50 % · F darüber</dd>
-          <dt>Mitglied</dt>
-          <dd>CO₂ je Route ÷ Impact, summiert ÷ eigenes Jahresbudget.<br />
-              A ≤ 25 % · B ≤ 50 % · C ≤ 75 % · D ≤ 100 % · E ≤ 125 % · F darüber</dd>
-        </dl>
+
+        <!-- One plain sentence, the calculation as a chain, the scale (drawn by ui.js from the thresholds) -->
+        <div class="legend-grade">
+          <div class="legend-title">Gesamtnote</div>
+          <p class="legend-text">Je weniger vom Budget das Team verbraucht, desto besser. Bis zur Hälfte gibt es ein A.</p>
+          <div class="legend-chain"><span>CO₂ des Teams</span><i>÷</i><span>Budget</span></div>
+          <div class="legend-scale" data-scale="team" data-marks="0.5:Ziel,1:Budget"></div>
+        </div>
+
+        <div class="legend-grade">
+          <div class="legend-title">Route</div>
+          <p class="legend-text">Bis 1.000 km ist die Bahn der Maßstab, darüber der Flug. Was mehr CO₂ ausstößt, zählt doppelt.</p>
+          <div class="legend-chain"><span>CO₂ + Mehr-CO₂ ggü. Maßstab</span><i>÷</i><span>Budget der Mitreisenden</span><i>×</i><span>Impact</span></div>
+          <div class="legend-scale" data-scale="route" data-marks="0.2,0.5"></div>
+        </div>
+
+        <div class="legend-grade">
+          <div class="legend-title">Mitglied</div>
+          <p class="legend-text">Der eigene Verbrauch ergibt die Note wie bei der Gesamtnote. Der Impact der Reisen verschiebt sie um eine Stufe.</p>
+          <div class="legend-chain"><span>eigenes CO₂</span><i>÷</i><span>eigenes Budget</span><i>±</i><span>Impact</span></div>
+          <div class="legend-impacts" data-impacts="shift"></div>
+        </div>
+
+        <div class="legend-grade">
+          <div class="legend-title">Gesamtimpact</div>
+          <p class="legend-text">Jede mitreisende Person zählt auf jeder Route. Je wichtiger die Reisen, desto höher.</p>
+          <div class="legend-impacts" data-impacts="points"></div>
+        </div>
+
+        <details class="legend-formulas">
+          <summary>Genaue Formeln</summary>
+          <!-- data-tex is rendered by KaTeX (ui.js); the text inside is the fallback without it -->
+          <dl>
+            <dt>Gesamtnote <span class="legend-note">ohne Impact</span></dt>
+            <dd>
+              <div class="tex" data-tex="s_{\text{Team}} = \dfrac{\sum_r \mathrm{CO_2}(r)}{B_{\text{Team}}}">CO₂ des Teams ÷ Budget</div>
+            </dd>
+
+            <dt>Route</dt>
+            <dd>
+              <div class="tex" data-tex="s_r = \dfrac{\mathrm{CO_2}(r) + V(r)}{\sum_{p \in r} B_p \, w_{p,r}}">(CO₂ der Route + vermeidbares CO₂) ÷ Σ Budget × Impact</div>
+              <div class="tex" data-tex="V(r) = \sum_{\ell \in r} \max\!\bigl(0,\; \mathrm{CO_2}(\ell) - \mathrm{CO_2}^{\text{Basis}}(\ell)\bigr)">Vermeidbar: alles über Bahn (bis 1.000 km) bzw. Flug</div>
+              <div class="tex" data-tex="\text{Basis}(\ell) = \begin{cases} \text{Bahn} &amp; d_\ell \le 1000\,\text{km} \\ \text{Flug} &amp; \text{sonst} \end{cases}"></div>
+            </dd>
+
+            <dt>Mitglied</dt>
+            <dd>
+              <div class="tex" data-tex="s_p = \dfrac{\sum_{r \ni p} \mathrm{CO_2}_p(r)}{B_p} \;\Rightarrow\; \text{Note wie Gesamtnote}">CO₂ der Person ÷ eigenes Budget, Skala wie Gesamtnote</div>
+              <div class="tex" data-tex="\text{Note}_p = \text{Note}(s_p) + \operatorname{round}\Bigl(\tfrac{1}{n}\sum_{r \ni p} k_{p,r}\Bigr), \quad k \in \{\underbrace{-1}_{\text{Niedrig}},\ \underbrace{0}_{\text{Mittel}},\ \underbrace{+1}_{\text{Hoch}}\}">Impact verschiebt die Note: Hoch +1, Mittel 0, Niedrig −1, gemittelt über die Routen</div>
+            </dd>
+
+            <dt>Gesamtimpact</dt>
+            <dd>
+              <div class="tex" data-tex="I = 10 \cdot \sum_r \sum_{p \in r} w_{p,r}">10 × Σ Impact aller Mitreisenden</div>
+            </dd>
+
+            <dt>Symbole</dt>
+            <dd>
+              <div class="tex" data-tex="B_p = B_{\text{Team}} \cdot \dfrac{h_p}{\sum_q h_q}">Budget je Person nach Wochenstunden</div>
+              <div class="tex" data-tex="w_{p,r} \in \{\underbrace{0{,}5}_{\text{Niedrig}},\ \underbrace{1}_{\text{Mittel}},\ \underbrace{1{,}5}_{\text{Hoch}}\}">Impact 0,5 / 1 / 1,5</div>
+              B: Budget · h: Wochenstunden · w: Impact-Gewicht der Person auf der Route · k: Notenkorrektur durch Impact · n: Anzahl ihrer Routen · s: Anteil am Budget
+            </dd>
+          </dl>
+        </details>
       </section>
     </div>
 
@@ -218,9 +301,13 @@
   <!-- ── Topbar (info + map style) ──────────────────────────────────────────── -->
   <div id="topbar">
     <div id="info-card" class="glass topbar-info-card">
-      <button id="btn-info-toggle" class="icon-btn" title="Info">i</button>
+      <button id="btn-info-toggle" class="icon-btn" title="Info"><span data-icon="info"></span></button>
       <div id="info-panel" class="info-panel" aria-hidden="true">
         Die CO₂ Werte sind Schätzwerte, die mit Daten des ClimCalc-Tools berechnet wurden. Tatsächliche Werte sind natürlich von echten Routen und Straßen abhängig.
+        <div class="info-credits">
+          Icons: <a href="https://tabler.io/icons" target="_blank" rel="noopener">Tabler Icons</a> (MIT) ·
+          Formeln: <a href="https://katex.org" target="_blank" rel="noopener">KaTeX</a> (MIT)
+        </div>
       </div>
     </div>
     <div id="settings-card" class="glass topbar-map-card">
@@ -241,6 +328,7 @@
   <div id="toast" class="toast"></div>
 
   <!-- ── Scripts (plain JS, no bundler needed) ───────────────────────────── -->
+  <script src="js/icons.js"></script>
   <script src="js/constants.js"></script>
   <script src="js/team.js"></script>
   <script src="js/map.js"></script>

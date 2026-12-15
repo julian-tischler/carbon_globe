@@ -1,0 +1,21 @@
+<!-- CarbonGlobe logo: globe with a leaf (own design, not from Tabler). Colour: currentColor when inlined. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#00e5a0" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <!-- gap in the globe around the leaf -->
+    <mask id="cg-logo-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <rect width="24" height="24" fill="#fff" stroke="none"/>
+      <path d="M14.2 9.8c0 -4.6 3.1 -7.8 7.8 -7.8c0 4.7 -3.1 7.8 -7.8 7.8z" fill="#000" stroke="#000" stroke-width="3.4"/>
+    </mask>
+    <!-- vein cut out of the leaf -->
+    <mask id="cg-logo-vein" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <rect width="24" height="24" fill="#fff" stroke="none"/>
+      <path d="M15.6 8.4l4.2 -4.2" stroke="#000" stroke-width="1.1"/>
+    </mask>
+  </defs>
+  <g mask="url(#cg-logo-gap)">
+    <circle cx="10.5" cy="13.5" r="8.3"/>
+    <ellipse cx="10.5" cy="13.5" rx="3.4" ry="8.3"/>
+    <path d="M2.2 13.5h16.6"/>
+  </g>
+  <path mask="url(#cg-logo-vein)" d="M14.2 9.8c0 -4.6 3.1 -7.8 7.8 -7.8c0 4.7 -3.1 7.8 -7.8 7.8z" fill="#00e5a0" stroke-width="1.2"/>
+</svg>

@@ -21,8 +21,74 @@ window.CG.ui = (function () {
   // ── Bootstrap ─────────────────────────────────────────────────────────────
 
   function initUI() {
+    _renderStaticIcons();
     _bindStaticEvents();
+    _renderLegend();
+    _renderFormulas();
     renderAll();
+  }
+
+  /** Fill the <span data-icon="…"> placeholders in index.html with Tabler icons. */
+  function _renderStaticIcons() {
+    document.querySelectorAll('[data-icon]').forEach(el => {
+      el.innerHTML = CG.icons.html(el.dataset.icon);
+    });
+  }
+
+  /**
+   * "So entstehen die Noten": draws each grade scale from its thresholds and the
+   * impact levels from IMPACT_FACTORS, so the legend follows the constants.
+   * data-marks lists the shares to label below the scale ("0.5:Ziel" adds a word).
+   */
+  function _renderLegend() {
+    const scales = { team: C.TEAM_GRADE_THRESHOLDS, route: C.ROUTE_GRADE_THRESHOLDS };
+    const pct    = v => `${(v * 100).toLocaleString('de')} %`;
+
+    document.querySelectorAll('.legend-scale[data-scale]').forEach(el => {
+      const thresholds = scales[el.dataset.scale];
+      if (!thresholds) return;
+      const lastMax = thresholds.filter(t => Number.isFinite(t.max)).at(-1).max;
+      const end     = lastMax * 1.25;                       // leaves room for the F zone
+      const pos     = v => `${(Math.min(v, end) / end) * 100}%`;
+
+      let from = 0;
+      const zones = thresholds.map(t => {
+        const to   = Math.min(t.max, end);
+        const html = `<span style="flex:${(to - from) * 100};background:${C.GRADE_COLORS[t.grade]}"
+                            title="Note ${t.grade}: ${Number.isFinite(t.max) ? `bis ${pct(t.max)}` : `über ${pct(from)}`}">${t.grade}</span>`;
+        from = to;
+        return html;
+      }).join('');
+
+      const marks = (el.dataset.marks || '').split(',').filter(Boolean).map(m => {
+        const [v, word] = m.split(':');
+        return `<span style="left:${pos(+v)}">${pct(+v)}${word ? ` ${word}` : ''}</span>`;
+      }).join('');
+
+      el.innerHTML = `<div class="legend-zones">${zones}</div>
+                      <div class="legend-marks"><span class="start">0 %</span>${marks}</div>`;
+    });
+
+    document.querySelectorAll('.legend-impacts[data-impacts]').forEach(el => {
+      el.innerHTML = Object.entries(C.IMPACT_FACTORS).reverse().map(([level, f]) => {
+        const value = el.dataset.impacts === 'shift'
+          ? (f.gradeShift > 0 ? `+${f.gradeShift}` : f.gradeShift < 0 ? `−${-f.gradeShift}` : '±0')
+          : `+${C.impactPoints(+level)}`;
+        return `<span class="legend-pill">${_impactIcon(level)}${f.label} ${value}</span>`;
+      }).join('');
+    });
+  }
+
+  /** Typeset the grade formulas with KaTeX; without it (offline) the plain-text fallback stays. */
+  function _renderFormulas() {
+    if (!window.katex) return;
+    document.querySelectorAll('.tex[data-tex]').forEach(el => {
+      try {
+        katex.render(el.dataset.tex, el, { displayMode: true, throwOnError: true });
+      } catch (err) {
+        console.warn('Formel konnte nicht gesetzt werden:', err.message);
+      }
+    });
   }
 
   function _bindStaticEvents() {
@@ -97,7 +163,7 @@ window.CG.ui = (function () {
       team.setTeamBudget(val);
       cgMap.refreshAllLayers(); // route grades (and colours) depend on the budget
       renderAll();
-      showToast(`Jahresbudget gesetzt: ${C.formatCO2(val)}`, 'success');
+      showToast(`Budget gesetzt: ${C.formatCO2(val)}`, 'success');
     });
 
     // ── Settings ──────────────────────────────────────────────────────────
@@ -165,20 +231,31 @@ window.CG.ui = (function () {
     document.documentElement.style.fontSize = `${next}px`;
   }
 
+  // ── Icons (Tabler, see js/icons.js) ───────────────────────────────────────
+
+  const _icon = (name, opts) => CG.icons.html(name, opts);
+  /** Transport mode icon, e.g. _modeIcon('plane'). */
+  const _modeIcon = mode => C.CO2_FACTORS[mode] ? _icon(C.CO2_FACTORS[mode].icon) : '';
+  /** Impact level as a coloured dot (red Niedrig, yellow Mittel, green Hoch). */
+  const _impactIcon = level => {
+    const f = C.IMPACT_FACTORS[level];
+    return f ? _icon('dot', { color: f.color, cls: 'impact-dot' }) : '';
+  };
+
   // ── Map callbacks & popups ─────────────────────────────────────────────────
 
   /** Mode buttons; `withCost` adds a slot for the leg's CO₂ (filled by _fillLegCosts). */
   function _modeButtons(activeMode, withCost = false) {
     return Object.entries(C.CO2_FACTORS).map(([mode, f]) => `
       <button class="mode-btn ${mode === activeMode ? 'active' : ''}" data-mode="${mode}" title="${f.label}">
-        <span class="mode-icon">${f.icon}</span>${f.short}${withCost ? '<span class="mode-cost" data-cost></span>' : ''}
+        <span class="mode-icon">${_icon(f.icon)}</span>${f.short}${withCost ? '<span class="mode-cost" data-cost></span>' : ''}
       </button>`).join('');
   }
 
   /**
    * Compares the travel modes for one leg: writes each mode's CO₂ per person
    * (incl. the way back on round trips) into its button, marks the cleanest
-   * mode with 🌱, dims modes above the baseline, and names the baseline.
+   * mode with a leaf, dims modes above the baseline, and names the baseline.
    */
   function _fillLegCosts(el, distKm, vehicles, route) {
     const travellers = route.assignedMemberIds.length;
@@ -199,8 +276,8 @@ window.CG.ui = (function () {
     });
 
     const ref = C.CO2_FACTORS[baseline];
-    el.querySelector('[data-leg-info]').textContent =
-      `${Math.round(distKm).toLocaleString('de')} km${k === 2 ? ' · hin & zurück' : ''} · Vergleich: ${ref.icon} ${ref.label}` +
+    el.querySelector('[data-leg-info]').innerHTML =
+      `${Math.round(distKm).toLocaleString('de')} km${k === 2 ? ' · hin & zurück' : ''} · Vergleich: ${_icon(ref.icon)} ${ref.label}` +
       (baseline === 'plane' ? ` (über ${C.OVERLAND_MAX_KM.toLocaleString('de')} km)` : '');
   }
 
@@ -320,7 +397,7 @@ window.CG.ui = (function () {
     if (!r.waypoints.length) {
       el.innerHTML = `
         <div class="popup-title">Neue Route „${C.escHtml(r.label)}“</div>
-        <button class="btn-primary btn-block" data-start>📍 Start hier setzen</button>`;
+        <button class="btn-primary btn-block" data-start>${_icon('map-pin')} Start hier setzen</button>`;
       el.querySelector('[data-start]').addEventListener('click', () => {
         _addWaypoint(r.id, coords, '', _currentMode, _currentVehicles);
         cgMap.closePopup();
@@ -331,7 +408,7 @@ window.CG.ui = (function () {
     // Car modes first open the vehicle row and wait for "Hinzufügen";
     // every other mode adds the waypoint straight away.
     let mode = _currentMode;
-    const addLabel = () => `${C.CO2_FACTORS[mode].icon} Mit ${_currentVehicles} ${_currentVehicles === 1 ? 'Fahrzeug' : 'Fahrzeugen'} hinzufügen`;
+    const addLabel = () => `${_modeIcon(mode)} Mit ${_currentVehicles} ${_currentVehicles === 1 ? 'Fahrzeug' : 'Fahrzeugen'} hinzufügen`;
 
     el.innerHTML = `
       <div class="popup-title">Weiter nach hier mit</div>
@@ -351,7 +428,7 @@ window.CG.ui = (function () {
 
     _bindStepper(el, n => {
       _currentVehicles = n;
-      addBtn.textContent = addLabel();
+      addBtn.innerHTML = addLabel();
       _fillLegCosts(el, distKm, n, r);
       renderModeSwitcher();
     }, add);
@@ -363,7 +440,7 @@ window.CG.ui = (function () {
       setCurrentMode(mode);
       if (!C.isPerVehicle(mode)) return add();
       el.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b === btn));
-      addBtn.textContent = addLabel();
+      addBtn.innerHTML = addLabel();
       _setReveal(el, true);
     }));
 
@@ -466,7 +543,7 @@ window.CG.ui = (function () {
               <span class="member-hours-suffix">h / Woche</span>
             </label>
           </div>
-          <button class="icon-btn js-del-member" data-id="${m.id}" title="Löschen">✕</button>
+          <button class="icon-btn js-del-member" data-id="${m.id}" title="Löschen">${_icon('x')}</button>
         </div>`;
     }).join('');
 
@@ -541,12 +618,19 @@ window.CG.ui = (function () {
   // settings card (so a double-click on a new route selects and opens it).
 
   function _modeIcons(modes) {
-    return modes.map(m => C.CO2_FACTORS[m]?.icon ?? '').join('');
+    return modes.map(_modeIcon).join('');
+  }
+
+  /** Explains a member grade: base grade from the budget share, then the impact shift. */
+  function _memberGradeTitle(g) {
+    const mean = g.shift.toLocaleString('de', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+    return `Note ${g.grade}: ${C.formatPercent(g.score)} des eigenen Budgets ergibt ${g.baseGrade}` +
+      (g.routes ? `, Impact Ø ${mean} über ${g.routes} Route${g.routes === 1 ? '' : 'n'} → ${g.grade}` : ' (keine Reisen)');
   }
 
   /** Explains a route grade: how much of the travellers' (impact-weighted) budget it uses. */
   function _routeGradeTitle(g) {
-    return `Note ${g.grade}: ${C.formatPercent(g.score)} des Jahresbudgets der Mitreisenden (gewichtet mit Impact, vermeidbares CO₂ doppelt)`;
+    return `Note ${g.grade}: ${C.formatPercent(g.score)} des Budgets der Mitreisenden (gewichtet mit Impact, vermeidbares CO₂ doppelt)`;
   }
 
   function _routeTags(route) {
@@ -557,14 +641,14 @@ window.CG.ui = (function () {
     if (s.modes.length)
       tags.push(`<span class="tag" title="Verkehrsmittel">${_modeIcons(s.modes)}</span>`);
     if (route.roundTrip)
-      tags.push(`<span class="tag" title="Hin- und Rückreise">⇄</span>`);
+      tags.push(`<span class="tag" title="Hin- und Rückreise">${_icon('round-trip')}</span>`);
     // Impact is per traveller: show each level that occurs, Hoch first
     const levels = [...new Set(route.assignedMemberIds.map(mid => team.getMemberImpact(route, mid)))].sort((a, b) => b - a);
     if (levels.length) {
       tags.push(`<span class="tag" title="Impact: ${levels.map(l => C.IMPACT_FACTORS[l].label).join(', ')}">${
-        levels.map(l => C.IMPACT_FACTORS[l].icon).join('')}</span>`);
+        levels.map(_impactIcon).join('')}</span>`);
     }
-    tags.push(`<span class="tag" title="${memberCount} Person${memberCount !== 1 ? 'en' : ''}">👤 ${memberCount}</span>`);
+    tags.push(`<span class="tag" title="${memberCount} Person${memberCount !== 1 ? 'en' : ''}">${_icon('user')} ${memberCount}</span>`);
 
     const g = s.co2Kg > 0 ? team.getRouteGrade(route) : null;
     tags.push(g
@@ -580,7 +664,7 @@ window.CG.ui = (function () {
     const impactButtons = Object.entries(C.IMPACT_FACTORS).map(([key, f]) => `
       <button class="impact-btn ${+key === sharedLvl ? 'active' : ''}" ${travelling ? '' : 'disabled'}
               data-action="impact" data-impact="${key}"
-              title="${f.label} für alle Mitreisenden"><span class="mode-icon">${f.icon}</span>${f.label}</button>`).join('');
+              title="${f.label} für alle Mitreisenden"><span class="mode-icon">${_impactIcon(key)}</span>${f.label}</button>`).join('');
 
     const assignRows = members.length
       ? members.map(m => {
@@ -591,7 +675,7 @@ window.CG.ui = (function () {
                 ${Object.entries(C.IMPACT_FACTORS).map(([key, f]) => `
                   <button class="impact-pick ${+key === level ? 'active' : ''}"
                           data-action="member-impact" data-member-id="${m.id}" data-impact="${key}"
-                          title="Impact ${f.label}" aria-pressed="${+key === level}">${f.icon}</button>`).join('')}
+                          title="Impact ${f.label}" aria-pressed="${+key === level}">${_impactIcon(key)}</button>`).join('')}
               </div>` : '';
           return `
             <div class="assign-row ${assigned ? 'assigned' : ''}">
@@ -602,7 +686,7 @@ window.CG.ui = (function () {
               </div>
               <button class="assign-btn ${assigned ? 'assigned' : ''}"
                       data-action="assign" data-member-id="${m.id}"
-                      title="${assigned ? 'Entfernen' : 'Hinzufügen'}">${assigned ? '✓' : '+'}</button>
+                      title="${assigned ? 'Entfernen' : 'Hinzufügen'}">${_icon(assigned ? 'check' : 'plus')}</button>
             </div>`;
         }).join('')
       : `<div class="empty-hint flush">Erst Mitglieder im Team-Tab anlegen.</div>`;
@@ -652,7 +736,7 @@ window.CG.ui = (function () {
             <div class="route-header">
               <span class="route-label">${C.escHtml(route.label)}</span>
               <span class="chevron" aria-hidden="true">▸</span>
-              <button class="icon-btn" data-action="delete" title="Löschen">✕</button>
+              <button class="icon-btn" data-action="delete" title="Löschen">${_icon('x')}</button>
             </div>
             <div class="route-tags">${_routeTags(route)}</div>
           </div>
@@ -761,11 +845,11 @@ window.CG.ui = (function () {
           <span class="wp-num">${i + 1}</span>
           <div class="wp-info">
             <span class="wp-name">${C.escHtml(label)}</span>
-            <span class="wp-coords">${mode ? `${mode.icon} ` : 'Start · '}${cars
+            <span class="wp-coords">${mode ? `${_icon(mode.icon)} ` : 'Start · '}${cars
               ? `<span class="vehicle-chip" title="${cars} ${_vehicleWord(cars)}">×${cars}</span> ` : ''}${wp[0].toFixed(4)}, ${wp[1].toFixed(4)}</span>
           </div>
-          <button class="icon-btn wp-fly" data-lng="${wp[0]}" data-lat="${wp[1]}" title="Ansehen">⊙</button>
-          <button class="icon-btn js-wp-del" data-idx="${i}" title="Entfernen">✕</button>
+          <button class="icon-btn wp-fly" data-lng="${wp[0]}" data-lat="${wp[1]}" title="Ansehen">${_icon('focus')}</button>
+          <button class="icon-btn js-wp-del" data-idx="${i}" title="Entfernen">${_icon('x')}</button>
         </div>`;
     }).join('');
 
@@ -814,6 +898,43 @@ window.CG.ui = (function () {
 
   // ── Dashboard ──────────────────────────────────────────────────────────────
 
+  /**
+   * Gesamt hero: colour everything in the current grade's colour and draw the
+   * grade zones (TEAM_GRADE_THRESHOLDS) as a thin strip under the progress bar.
+   * The bar runs to 125 % of the budget (further when over it), so the F zone stays visible.
+   */
+  function _renderHeroMeter(share, grade) {
+    const hero  = document.getElementById('team-hero');
+    const bar   = document.getElementById('team-budget-bar');
+    const scale = document.getElementById('team-grade-scale');
+    const end   = Math.min(Math.max(1.25, share * 1.05), 3);
+    const pos   = v => `${(Math.min(v, end) / end) * 100}%`;
+
+    if (grade) hero.style.setProperty('--grade-color', grade.color);
+    else       hero.style.removeProperty('--grade-color');
+
+    bar.style.width = pos(share);
+
+    let from = 0;
+    scale.innerHTML = C.TEAM_GRADE_THRESHOLDS.map(t => {
+      const to     = Math.min(t.max, end);
+      const width  = ((to - from) / end) * 100;
+      const active = grade?.grade === t.grade;
+      const pct    = v => `${(v * 100).toLocaleString('de')} %`;
+      const range  = Number.isFinite(t.max) ? `bis ${pct(t.max)}` : `über ${pct(from)}`;
+      const html = `
+        <div class="hero-zone${active ? ' active' : ''}${share > from ? ' reached' : ''}"
+             style="left:${(from / end) * 100}%;width:${width}%;--zone-color:${C.GRADE_COLORS[t.grade]}"
+             title="Note ${t.grade}: ${range} des Budgets">
+          <span>${t.grade}</span>
+        </div>`;
+      from = to;
+      return html;
+    }).join('') + `
+      <div class="hero-mark" style="left:${pos(C.TEAM_GRADE_THRESHOLDS[0].max)}">Ziel</div>
+      <div class="hero-mark" style="left:${pos(1)}">Budget</div>`;
+  }
+
   function renderDashboard() {
     const members = team.getMembers();
     const routes  = team.getRoutes();
@@ -824,23 +945,21 @@ window.CG.ui = (function () {
     const usage = budget > 0 ? (teamCO2 / budget) * 100 : 0;
     document.getElementById('team-co2-total').textContent = C.formatCO2(teamCO2);
     document.getElementById('team-budget-label').textContent = budget > 0
-      ? `${Math.round(usage)} % von ${C.formatCO2(budget)} Jahresbudget`
-      : 'Kein Jahresbudget gesetzt';
+      ? `${Math.round(usage)} % von ${C.formatCO2(budget)} Budget`
+      : 'Kein Budget gesetzt';
     const avoidable = team.getTeamAvoidableCO2();
     document.getElementById('team-avoidable-label').textContent = teamCO2 > 0
       ? `davon vermeidbar: ${C.formatCO2(avoidable)}${avoidable > 0 ? ` (${Math.round((avoidable / teamCO2) * 100)} %)` : ''}`
       : '';
 
-    const bar = document.getElementById('team-budget-bar');
-    bar.style.width = `${Math.min(usage, 100)}%`;
-    bar.classList.toggle('over-budget', usage > 100);
+    const teamGrade = team.getTeamGrade();
+    _renderHeroMeter(budget > 0 ? teamCO2 / budget : 0, teamGrade);
 
     const gradeBadge = document.getElementById('team-grade-badge');
-    const teamGrade  = team.getTeamGrade();
     gradeBadge.textContent = teamGrade ? teamGrade.grade : '—';
     gradeBadge.style.color = teamGrade ? teamGrade.color : '';
     gradeBadge.title = teamGrade
-      ? `${C.formatPercent(teamGrade.score)} des Jahresbudgets verbraucht (ohne Impact)`
+      ? `${C.formatPercent(teamGrade.score)} des Budgets verbraucht (ohne Impact)`
       : 'Noch keine Emissionen';
 
     document.getElementById('team-impact-badge').textContent =
@@ -889,7 +1008,7 @@ window.CG.ui = (function () {
                 <div class="stat-label">Vermeidbar</div>
                 <div class="stat-value" ${s.avoidableTotalKg > 0.05 ? 'style="color:var(--danger)"' : ''}>${C.formatCO2(s.avoidableTotalKg)}</div>
               </div>
-              <div class="stat-cell" title="(Unvermeidbar + 2 × vermeidbar) ÷ Jahresbudget der Mitreisenden × Impact">
+              <div class="stat-cell" title="(Unvermeidbar + 2 × vermeidbar) ÷ Budget der Mitreisenden × Impact">
                 <div class="stat-label">Budgetanteil</div>
                 <div class="stat-value" ${g ? `style="color:${g.color}"` : ''}>${g ? `${C.formatPercent(g.score)} · ${g.grade}` : '—'}</div>
               </div>
@@ -922,22 +1041,22 @@ window.CG.ui = (function () {
       const usagePct    = budget > 0 ? (budgetAlloc > 0 ? (co2 / budgetAlloc) * 100 : 0) : (co2 / maxCO2) * 100;
       const barPct      = Math.min(usagePct, 100);
       const label       = budget > 0
-        ? `${hours}h · ${Math.round(budgetShare)}% des Jahresbudgets · ${Math.round(usagePct)}% verbraucht`
+        ? `${hours}h · ${Math.round(budgetShare)}% des Budgets · ${Math.round(usagePct)}% verbraucht`
         : `${Math.round(barPct)}% CO₂`;
       const overBudget  = budget > 0 && usagePct > 100;
       const g           = team.getMemberGrade(m.id);
       const gradeTag    = g
         ? `<span class="tag tag-grade" style="--grade:${g.color}"
-                 title="Note ${g.grade}: CO₂ geteilt durch Impact je Route = ${C.formatPercent(g.score)} des eigenen Jahresbudgets">${g.grade}</span>`
+                 title="${_memberGradeTitle(g)}">${g.grade}</span>`
         : '';
 
       const chips = routes
         .filter(route => route.assignedMemberIds.includes(m.id))
         .map(route => {
           const s      = team.getRouteStats(route);
-          const icon   = _modeIcons(s.modes) || '📍';
+          const icon   = _modeIcons(s.modes) || _icon('map-pin');
           const impact = C.IMPACT_FACTORS[team.getMemberImpact(route, m.id)];
-          return `<span class="dash-trip-chip" title="Impact: ${impact.label}">${icon} ${C.escHtml(route.label)} · ${C.formatCO2(s.co2Kg)} ${impact.icon}</span>`;
+          return `<span class="dash-trip-chip" title="Impact: ${impact.label}">${icon} ${C.escHtml(route.label)} · ${C.formatCO2(s.co2Kg)} ${_impactIcon(team.getMemberImpact(route, m.id))}</span>`;
         }).join('');
 
       return `
@@ -945,7 +1064,7 @@ window.CG.ui = (function () {
           <div class="dash-member-header">
             <span class="member-dot" style="background:${m.color}"></span>
             <span class="dash-name">${C.escHtml(m.name)}</span>
-            <span class="dash-co2">${C.formatCO2(co2)}${budget > 0 ? ` / ${C.formatCO2(budgetAlloc)} pro Jahr` : ''}</span>
+            <span class="dash-co2">${C.formatCO2(co2)}${budget > 0 ? ` / ${C.formatCO2(budgetAlloc)}` : ''}</span>
             ${gradeTag}
           </div>
           <div class="dash-bar-track ${overBudget ? 'over-budget' : ''}">

@@ -305,13 +305,13 @@ window.CG.team = (function () {
     };
   }
 
-  /** A member's share of the yearly team budget (split by FTE), in kg. */
+  /** A member's share of the team budget (split by FTE), in kg. */
   function getMemberBudget(memberId) {
     return getMemberBudgetAllocation(memberId, _teamBudget);
   }
 
   /**
-   * Route grade: the route's CO₂ against the travellers' yearly budget shares,
+   * Route grade: the route's CO₂ against the travellers' budget shares,
    * each share scaled by that traveller's impact weight. Avoidable CO₂ (above
    * the train/plane baseline) counts AVOIDABLE_PENALTY times:
    *   (unavoidable + 2 × avoidable) ÷ Σ (budget share × impact weight)
@@ -334,18 +334,30 @@ window.CG.team = (function () {
   }
 
   /**
-   * Member grade: the member's CO₂ per route divided by their impact weight
-   * on that route, summed, against their yearly budget share.
+   * Member grade, in two steps:
+   *  1. base grade: the member's total CO₂ ÷ their budget share, on the
+   *     Gesamtnote scale (A ≤ 50 % … F over budget);
+   *  2. impact shift: each of their routes (with CO₂) counts Hoch +1, Mittel 0,
+   *     Niedrig −1; the average moves the grade, rounded with halves going to
+   *     the worse grade, clamped to A…F.
+   * Returns { grade, color, score, baseGrade, shift, routes } or null without a budget.
    */
   function getMemberGrade(memberId) {
     const budget = getMemberBudget(memberId);
     if (budget <= 0) return null;
-    let weighted = 0;
+
+    const shifts = [];
     for (const r of _routes.values()) {
-      if (r.assignedMemberIds.includes(memberId))
-        weighted += getRouteStats(r).co2Kg / C.impactWeight(getMemberImpact(r, memberId));
+      if (r.assignedMemberIds.includes(memberId) && getRouteStats(r).co2Kg > 0)
+        shifts.push(C.impactShift(getMemberImpact(r, memberId)));
     }
-    return C.calcGrade(weighted / budget, C.YEAR_GRADE_THRESHOLDS);
+    const base  = C.calcGrade(getMemberCO2(memberId) / budget, C.TEAM_GRADE_THRESHOLDS);
+    const mean  = shifts.length ? shifts.reduce((a, b) => a + b, 0) / shifts.length : 0;
+    // Grade index after the shift (A = 0); Math.floor(x + 0.5) rounds halves up = worse
+    const idx   = Math.floor(C.GRADES.indexOf(base.grade) - mean + 0.5);
+    const shift = C.GRADES.indexOf(base.grade) - idx;          // whole steps, + = better
+    const grade = C.shiftGrade(base.grade, shift);
+    return { grade, color: C.GRADE_COLORS[grade], score: base.score, baseGrade: base.grade, shift: mean, routes: shifts.length };
   }
 
   /** Total CO₂ attributed to a member: sum of co2Kg across all routes they're on. */
@@ -378,7 +390,7 @@ window.CG.team = (function () {
   }
 
   /**
-   * Gesamtnote: all CO₂ of the year against the yearly budget. Impact is left
+   * Gesamtnote: all CO₂ against the team budget. Impact is left
    * out on purpose, so rating trips higher never stretches the budget.
    * Null until something emits CO₂.
    */
@@ -513,7 +525,7 @@ window.CG.team = (function () {
     // Stats
     getRouteLegs, legCO2, getRouteStats, getRouteGrade, getMemberGrade, getMemberCO2,
     getTeamCO2, getTeamAvoidableCO2, getTeamGrade, getTeamImpact, getTravellingMemberCount,
-    // Budget (per year)
+    // Budget (period chosen by the user)
     setTeamBudget, getTeamBudget, getMemberBudget,
     // Serialization
     serialize, deserialize,
